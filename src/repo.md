@@ -3,17 +3,18 @@ title: Repo details
 ---
 
 ```js
-import {badge, pinBadge, age, day, repoLink, ghLink, staleReason} from "./components/util.js";
+import {statusChip, pinChip, ciChip, age, day, repoLink, ghLink, planHref, staleReason, select, table} from "./components/ui.js";
 const data = FileAttachment("data/tracker.json").json();
 ```
 
 ```js
 const byId = new Map(data.repos.map((r) => [r.id, r]));
 const initial = new URLSearchParams(location.search).get("id");
-const id = view(Inputs.select(data.repos.map((r) => r.id), {
+const sorted = [...data.repos].sort((a, b) => a.label.localeCompare(b.label));
+const id = view(select(sorted.map((r) => r.id), {
   label: "Repo",
   format: (i) => `${byId.get(i).label} (${byId.get(i).repo})`,
-  value: byId.has(initial) ? initial : data.repos[0].id
+  value: byId.has(initial) ? initial : sorted[0].id
 }));
 ```
 
@@ -23,98 +24,112 @@ history.replaceState(null, "", `?id=${encodeURIComponent(id)}`);
 const r = byId.get(id);
 ```
 
-# ${r.label}
-
 ```js
-display(html`<p>${badge(r.status)} ${ghLink(r.url, r.repo)} · <a href=${`./graph?id=${encodeURIComponent(r.id)}`}>release plan</a></p>`);
+display(html`<div class="repo-head">
+  <h1>${r.label}</h1>
+  ${statusChip(r.status)}
+  <span class="spacer"></span>
+  <span class="small">${ghLink(r.url, html`${r.repo} ↗`)}</span>
+  <a class="small" href=${planHref(r.id)}>Release plan →</a>
+</div>
+${r.description ? html`<p class="lede">${r.description}</p>` : ""}
+${r.note ? html`<div class="callout warn">${r.note}</div>` : ""}`);
 ```
 
-${r.description ? html`<p>${r.description}</p>` : ""}
-${r.note ? html`<div class="warning">${r.note}</div>` : ""}
-
 ```js
-display(html`<div class="grid grid-cols-4">
-  <div class="card"><h2>Latest release</h2><span class="big">${r.latest_release ? ghLink(r.latest_release.url, r.latest_release.tag) : "none"}</span>
-    <div class="muted">${r.latest_release ? `${day(r.latest_release.date)} (${age(r.latest_release.date)})${r.latest_release.prerelease ? ", pre-release" : ""}` : ""}</div></div>
-  <div class="card"><h2>Commits since</h2><span class="big">${r.ahead_by ?? "–"}</span>
-    <div class="muted">on ${r.default_branch ?? ""}${r.head ? html`, last ${ghLink(r.head.url, day(r.head.date))}` : ""}</div></div>
-  <div class="card"><h2>Typical gap between releases</h2><span class="big">${r.cadence_days != null ? `${r.cadence_days} d` : "–"}</span>
-    <div class="muted">${r.release_count ?? 0} releases in total</div></div>
-  <div class="card"><h2>CI on ${r.default_branch ?? ""}</h2><span class="big">${r.ci ? ghLink(r.ci.url, r.ci.conclusion) : "–"}</span>
-    <div class="muted">${r.ci ? `${r.ci.name}, ${day(r.ci.date)}` : "no completed runs"}</div></div>
+const none = html`<span class="faint">–</span>`;
+display(html`<div class="tiles stats">
+  <div class="card stat"><span class="k">Latest release</span>
+    <span class="v">${r.latest_release ? ghLink(r.latest_release.url, r.latest_release.tag) : none}</span>
+    <span class="s">${r.latest_release ? `${day(r.latest_release.date)}, ${age(r.latest_release.date)}${r.latest_release.prerelease ? " · pre-release" : ""}` : "no GitHub releases"}</span></div>
+  <div class="card stat"><span class="k">Commits since release</span>
+    <span class="v">${r.ahead_by ?? none}</span>
+    <span class="s">on ${r.default_branch ?? "?"}${r.head ? html`, last ${ghLink(r.head.url, day(r.head.date))}` : ""}</span></div>
+  <div class="card stat"><span class="k">Typical gap between releases</span>
+    <span class="v">${r.cadence_days != null ? `${r.cadence_days} days` : none}</span>
+    <span class="s">${r.release_count ?? 0} releases in total</span></div>
+  <div class="card stat"><span class="k">CI on ${r.default_branch ?? "default branch"}</span>
+    <span class="v">${ciChip(r.ci)}</span>
+    <span class="s">${r.ci ? `${r.ci.name}, ${day(r.ci.date)}` : "no completed runs"}</span></div>
 </div>`);
 ```
-
-## Inputs (upstreams)
 
 ```js
 function linkRows(edges, side) {
   return edges.flatMap((e) => e.links.map((l) => ({
-    repo: byId.get(side === "in" ? e.from : e.to),
-    pin: e.pin,
-    kind: l.kind,
-    path: l.path,
-    file: l.file,
-    upstream: [l.upstream_version, day(l.upstream_changed)].filter(Boolean).join(" · "),
-    refreshed: l.refreshed ? `${day(l.refreshed)} · ${l.refreshed_by}` : "",
-    stale: l.stale,
-    why: staleReason(l, byId.get(e.from), byId.get(e.to)),
-    lands: l.lands,
-    url: l.url
-  })));
+    other: byId.get(side === "in" ? e.from : e.to),
+    l,
+    why: staleReason(l, byId.get(e.from), byId.get(e.to))
+  }))).sort((a, b) => (b.l.stale === true) - (a.l.stale === true) || a.other.label.localeCompare(b.other.label));
 }
-function linkTable(rows) {
-  if (!rows.length) return html`<p class="muted">None found.</p>`;
-  return Inputs.table(rows, {
-    columns: ["repo", "pin", "kind", "stale", "path", "file", "upstream", "refreshed"],
-    header: {repo: "Repo", pin: "Link", kind: "Carries", path: "Upstream file", file: "Lands in", upstream: "Upstream version", refreshed: "Taken in", stale: "Stale?"},
-    format: {
-      repo: repoLink,
-      pin: pinBadge,
-      path: (p, i) => ghLink(rows[i].url, html`<code style="font-size:11px">${p ?? "?"}</code>`),
-      kind: (k) => (k === "content" ? "content" : "terms"),
-      file: (f, i) => html`<code style="font-size:11px">${(f ?? rows[i].lands)?.replace("src/ontology/", "") ?? "(build time)"}</code>`,
-      stale: (s, i) => html`<span title=${rows[i].why}>${s == null ? "?" : s ? "🔴 yes" : "no"}</span>`
-    },
-    layout: "auto",
-    rows: 15,
-    select: false
-  });
+const code = (s) => html`<code class="path">${s}</code>`;
+function staleCell(x) {
+  const s = x.l.stale;
+  const [c, icon, text] = s == null ? ["--neutral", "?", "unknown"] : s ? ["--serious", "▲", "stale"] : ["--good", "✓", "current"];
+  return html`<span class="chip" style=${`--c: var(${c})`}><span class="ico" aria-hidden="true">${icon}</span>${text}</span><span class="sub why">${x.why}</span>`;
 }
-display(linkTable(linkRows(data.edges.filter((e) => e.to === id), "in")));
+function linkTable(rows, side) {
+  return html`<div class="card flush">${table(rows, [
+    {label: side === "in" ? "From" : "To", render: (x) => html`<b>${repoLink(x.other)}</b>`},
+    {label: "Link", render: (x) => pinChip(x.l.pin, x.l.kind)},
+    {label: "Status", render: staleCell},
+    {label: "Upstream file", render: (x) => html`${ghLink(x.l.url, code(x.l.path ?? "?"))}${x.l.upstream_version ? html`<span class="sub">${x.l.upstream_version}</span>` : ""}`},
+    {label: "Lands in", render: (x) => {
+      const f = (x.l.file ?? x.l.lands)?.replace("src/ontology/", "");
+      return f ? code(f) : html`<span class="faint">build time</span>`;
+    }}
+  ], {empty: side === "in" ? "No tracked upstreams." : "No tracked repo uses this one."})}</div>`;
+}
+const ins = linkRows(data.edges.filter((e) => e.to === id), "in");
+const outs = linkRows(data.edges.filter((e) => e.from === id), "out");
 ```
 
-<p class="muted" style="font-size:13px">"Carries": <i>content</i> = the file is merged in as is (component, bridge, taxonomy), so its changes pass on to this repo's users; <i>terms</i> = an import of the terms this repo uses. "Taken in" is the last commit to the committed import or component file (<i>commit</i>), or the repo's last release when the file is only fetched at build time (<i>release</i>). Hover "Stale?" for the comparison.</p>
+## Inputs <span class="count">${ins.length}</span>
 
-## Used by (downstreams)
+<p class="muted small">What ${r.label} takes in from other tracked repos. <b>Stale</b> means the upstream released (or, for a branch link, changed the file) after ${r.label} last took it in.</p>
 
 ```js
-display(linkTable(linkRows(data.edges.filter((e) => e.from === id), "out")));
+display(linkTable(ins, "in"));
+```
+
+## Used by <span class="count">${outs.length}</span>
+
+<p class="muted small">Tracked repos that take something from ${r.label}. When ${r.label} releases, these are the ones to refresh.</p>
+
+```js
+display(linkTable(outs, "out"));
 ```
 
 ```js
-display(r.external?.length ? html`<h2>Other GitHub sources</h2>
-<p class="muted">Files this repo pulls from GitHub repos that are not tracked here.</p>
-<ul>${r.external.map((x) => html`<li>${ghLink(`https://github.com/${x.repo}`, x.repo)} <span class="muted">(${x.pins.join(", ")})</span></li>`)}</ul>` : "");
+display(html`<details class="howto"><summary>What the columns mean</summary><div>
+<p><b>Link</b> is how the file is fetched: <i>PURL</i> or <i>latest release</i> follow releases; <i>branch head</i> follows merges to the branch; <i>pinned</i> is a fixed tag bumped by hand. <i>content</i> means the file is merged in as is (component, bridge, taxonomy), so its changes reach this repo's users; <i>terms</i> is an import of only the terms used.</p>
+<p><b>Status</b> compares the upstream change with the last time this repo took it in: the last commit to the committed import or component file, or this repo's last release when the file is only fetched at build time.</p>
+</div></details>`);
 ```
 
 ```js
-display(r.ignored_urls?.length ? html`<details><summary class="muted">Ignored Makefile URLs (${r.ignored_urls.length})</summary>
-<p class="muted" style="font-size:12px">On non-comment lines, but in rules or variables nothing else in the Makefile uses (e.g. download rules for other atlases' bridges), so they are not counted as dependencies.</p>
-<ul style="font-size:12px">${r.ignored_urls.map((x) => html`<li><code>${x.url}</code></li>`)}</ul></details>` : "");
+if (r.external?.length) display(html`<h2>Other GitHub sources</h2>
+<p class="muted small">Files ${r.label} pulls from GitHub repos that are not tracked here.</p>
+<div class="card flush">${table(r.external, [
+  {label: "Repo", render: (x) => ghLink(`https://github.com/${x.repo}`, x.repo)},
+  {label: "Link", render: (x) => html`<span style="display:flex;gap:4px;flex-wrap:wrap">${x.pins.map((p) => pinChip(p))}</span>`}
+])}</div>`);
 ```
 
-## Releases
+## Releases <span class="count">${r.releases?.length ?? 0}</span>
 
 ```js
-display(Inputs.table(r.releases ?? [], {
-  columns: ["tag", "date", "name", "prerelease"],
-  header: {tag: "Tag", date: "Published", name: "Title", prerelease: "Pre-release"},
-  format: {tag: (t, i) => ghLink(r.releases[i].url, t), date: day, prerelease: (x) => (x ? "yes" : "")},
-  layout: "auto",
-  rows: 12,
-  select: false
-}));
+display(html`<div class="card flush">${table((r.releases ?? []).slice(0, 15), [
+  {label: "Tag", render: (x) => html`<b>${ghLink(x.url, x.tag)}</b>${x.prerelease ? html` <span class="tag">pre-release</span>` : ""}`},
+  {label: "Published", render: (x) => html`<span class="nowrap">${day(x.date)}</span><span class="sub">${age(x.date)}</span>`},
+  {label: "Title", render: (x) => x.name && !x.name.includes(x.tag.replace(/^v/, "")) ? x.name : html`<span class="faint">–</span>`}
+], {empty: "No GitHub releases."})}</div>
+${(r.releases?.length ?? 0) > 15 ? html`<p class="small faint">Showing the latest 15 of ${r.releases.length}. ${ghLink(`${r.url}/releases`, "All releases ↗")}</p>` : ""}`);
 ```
 
-<p class="muted" style="font-size:12px">${r.odk_files?.length ? html`Dependencies read from ${r.odk_files.map((f, i) => html`${i ? ", " : ""}<code>${f}</code>`)}.` : "No ODK config found."}</p>
+```js
+display(html`<p class="small faint">${r.odk_files?.length ? html`Dependencies read from ${r.odk_files.map((f, i) => html`${i ? ", " : ""}<code>${f}</code>`)}.` : "No ODK config found."}</p>`);
+if (r.ignored_urls?.length) display(html`<details class="howto"><summary>Ignored Makefile URLs (${r.ignored_urls.length})</summary><div>
+<p>These URLs are in rules or variables that nothing else in the Makefile uses (for example download rules for other atlases' bridges), so they are not counted as dependencies.</p>
+<ul>${r.ignored_urls.map((x) => html`<li><code class="path">${x.url}</code></li>`)}</ul></div></details>`);
+```

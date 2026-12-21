@@ -7,15 +7,18 @@ given ontology. A GitHub Action rebuilds it every night and publishes it on GitH
 
 ## Pages
 
-- **Overview**: one row per repo, with latest release, commits since it, CI, and a status:
+- **Overview**: one row per ontology, with latest release, commits since it, CI, and a status:
   - *stale inputs*: an upstream changed after this repo last took it in
   - *unreleased changes*: commits on the default branch since the last release
   - *up to date*
-  - *no releases*: taxonomies, which are used from their branch head
+  - *no releases*: no GitHub releases
 - **Dependencies & release order**: the dependency graph and, for a chosen repo, what to
   release or merge before it and what to refresh after it. Also shows the release order
   in steps, release cycles, and every stale link.
-- **Release timeline**: every release of every tracked repo.
+- **Release timeline**: every release of every tracked ontology.
+- **Taxonomies**: each taxonomy's CAS JSON (latest version, PURL, version history) and
+  which ontologies take it in, and whether they have the latest version. The overview and
+  timeline list ontologies only; the dependency graph and release plans include taxonomies.
 - **Repo details** (`repo?id=<id>`): the repo's inputs and downstream users, file by file,
   with versions and refresh dates.
 
@@ -44,6 +47,15 @@ given ontology. A GitHub Action rebuilds it every night and publishes it on GitH
     last release.
   - If a repo's release process refreshes imports without committing them, the site
     reports those imports as stale when they aren't.
+- **Taxonomies** have no GitHub releases. The managed artefact is the CAS JSON in the
+  repo root (`<ID>.json`); the export workflow regenerates it from the curation tables
+  and generates `<ID>.rdf` from it, and the PURL
+  (`purl.brain-bican.org/taxonomy/<ID>/<ID>.json`) points at it. So a taxonomy's
+  versions are the commits to its JSON, and every link from a taxonomy (JSON or RDF) is
+  dated by the JSON. The RDF's own commits are not used: it is regenerated with fresh
+  blank-node ids, so it "changes" without any change in content. The ontologies take
+  the JSON in `src/dendrograms` (downloaded by `src/dendrograms/Makefile`, or a
+  committed copy with the taxonomy's file name) and generate their templates from it.
 - **Kind of link:** *content* (an ODK component, or a Makefile download that becomes
   a component, bridge or template input: comp files, Uberon bridges, taxonomy RDF) or
   *import* (an ODK import, a mirror, a mapping set: a slice of the terms used). Makefile

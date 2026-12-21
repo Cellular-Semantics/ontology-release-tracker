@@ -10,12 +10,13 @@ from pathlib import Path, PurePosixPath
 
 import yaml
 
-from .deps import RawDep, dead_makefile_urls, parse_makefile, parse_odk
+from .deps import RawDep, dead_makefile_urls, parse_dendrogram_makefile, parse_makefile, parse_odk
 from .github import GitHub
 from .graph import plan, release_layers
 from .urls import Registry
 
 ONT = "src/ontology"
+DENDRO = "src/dendrograms"
 
 
 def log(*a):
@@ -41,6 +42,20 @@ def _release(r: dict) -> dict:
             "prerelease": r["prerelease"]}
 
 
+def taxonomy_artefact(root: list[str]) -> str | None:
+    """The CAS JSON in a taxonomy repo's root: the managed artefact. The export
+    workflow takes the first *.json in the root (`ls *.json | head -n 1`) and
+    generates the RDF from it, so the JSON is what changes when the taxonomy does."""
+    js = sorted(n for n in root if n.endswith(".json"))
+    return js[0] if js else None
+
+
+def _artefact_versions(commits: list[dict]) -> list[dict]:
+    """Each commit to the artefact is a published version (taxonomies have no GitHub releases)."""
+    return [{"tag": c["sha"][:7], "name": c["message"], "date": c["date"], "url": c["url"],
+             "prerelease": False} for c in commits]
+
+
 def collect_repo(gh: GitHub, r: dict) -> dict:
     full = r["repo"]
     meta = gh.repo(full)
@@ -51,15 +66,24 @@ def collect_repo(gh: GitHub, r: dict) -> dict:
         log(f"  {full}: not accessible, skipped")
         return out
     branch = meta["default_branch"]
-    rels = sorted((_release(x) for x in gh.releases(full) if not x["draft"]),
-                  key=lambda x: x["date"], reverse=True)
+    artefact = taxonomy_artefact(gh.contents(full, "", branch) or []) if r.get("kind") == "taxonomy" else None
+    if artefact:
+        # a taxonomy is published by committing its CAS JSON to the branch head
+        rels = _artefact_versions(gh.commits(full, branch, artefact))
+        stem = artefact.removesuffix(".json")
+        out["artefact"] = {"file": artefact, "url": f"{out['url']}/blob/{branch}/{artefact}",
+                           "purl": f"https://purl.brain-bican.org/taxonomy/{stem}/{artefact}"}
+    else:
+        rels = sorted((_release(x) for x in gh.releases(full) if not x["draft"]),
+                      key=lambda x: x["date"], reverse=True)
     # latest full release; a repo that only has pre-releases uses its newest one
     latest = next((x for x in rels if not x["prerelease"]), rels[0] if rels else None)
     out.update(
         description=meta.get("description"), default_branch=branch, archived=meta.get("archived", False),
         releases=rels[:60], release_count=len(rels), latest_release=latest,
         head=gh.last_commit(full, branch),
-        ahead_by=gh.ahead_by(full, latest["tag"], branch) if latest else None,
+        # for a taxonomy the later commits are regenerated RDF and docs, not unpublished changes
+        ahead_by=gh.ahead_by(full, latest["tag"], branch) if latest and not artefact else None,
         ci=gh.latest_run(full, branch),
     )
     if len(rels) >= 2:
@@ -83,11 +107,20 @@ def collect_repo(gh: GitHub, r: dict) -> dict:
             raw += parse_makefile(text)
             out.setdefault("ignored_urls", []).extend(
                 {"file": f"{ONT}/{name}", "url": u} for u in dead_makefile_urls(text))
+    dendro = (gh.contents(full, DENDRO, branch) or []) if odk_files else []
+    if "Makefile" in dendro:
+        # downloads the taxonomy JSON that the pattern templates are generated from
+        odk_files.append(f"{DENDRO}/Makefile")
+        text = gh.file(full, f"{DENDRO}/Makefile", branch) or ""
+        raw += parse_dendrogram_makefile(text, DENDRO)
+        out.setdefault("ignored_urls", []).extend(
+            {"file": f"{DENDRO}/Makefile", "url": u} for u in dead_makefile_urls(text))
     out["odk_files"] = odk_files
     out["raw_deps"] = raw
     out["committed"] = {
         d: set(gh.contents(full, f"{ONT}/{d}", branch) or []) for d in ("imports", "components")
     } if odk_files else {"imports": set(), "components": set()}
+    out["committed"]["dendrograms"] = set(dendro)
     log(f"  {full}: {len(rels)} releases, {len(raw)} dependency URLs")
     return out
 
@@ -110,6 +143,25 @@ def _landing_file(rd: RawDep, resolved_path: str | None, committed: dict) -> str
                 if base in committed.get(d, set()):
                     return f"{ONT}/{d}/{base}"
     return None
+
+
+def committed_taxonomy_copies(repos: list[dict], links: list[dict]) -> list[dict]:
+    """A committed src/dendrograms/<taxonomy JSON> that no Makefile downloads: a copy
+    updated by hand, which the templates are generated from. Links it to the taxonomy."""
+    tax = {r["artefact"]["file"]: r for r in repos if r.get("artefact")}
+    have = {(lk["from"], lk["to"], lk["file"]) for lk in links}
+    out = []
+    for r in repos:
+        for name in sorted(r.get("committed", {}).get("dendrograms", ())):
+            t = tax.get(name)
+            file = f"{DENDRO}/{name}"
+            if not t or t["id"] == r["id"] or (t["id"], r["id"], file) in have:
+                continue
+            ref = t.get("default_branch") or "main"
+            out.append({"from": t["id"], "to": r["id"], "pin": "branch", "ref": ref, "path": name,
+                        "url": f"https://raw.githubusercontent.com/{t['repo']}/refs/heads/{ref}/{name}",
+                        "via": "committed copy", "name": file, "kind": "content", "lands": file, "file": file})
+    return out
 
 
 def collect(config_path: Path, cache_dir: Path | None, workers: int = 8) -> dict:
@@ -142,6 +194,7 @@ def collect(config_path: Path, cache_dir: Path | None, workers: int = 8) -> dict
                 "file": _landing_file(rd, res.path, r["committed"]),
             })
         r["external"] = [{"repo": k, "pins": sorted(v)} for k, v in sorted(external.items())]
+    links += committed_taxonomy_copies(repos, links)
     for e in cfg.get("extra_edges") or []:
         links.append({"from": e["from"], "to": e["to"], "pin": e["pin"], "ref": e.get("ref"),
                       "path": e.get("path"), "url": e.get("url"), "via": "tracker.yaml",
@@ -164,7 +217,15 @@ def collect(config_path: Path, cache_dir: Path | None, workers: int = 8) -> dict
     # --- staleness per link ---
     def stamp(lk):
         up, down = by_id[lk["from"]], by_id[lk["to"]]
-        if lk["pin"] in ("purl", "release"):
+        if up.get("artefact"):
+            # whatever file is fetched (JSON or the RDF made from it), the taxonomy
+            # changed when its JSON did; the RDF is regenerated hourly with fresh
+            # blank-node ids, so its own commit dates mean nothing
+            rel = up.get("latest_release")
+            lk["upstream_changed"] = rel["date"] if rel else None
+            lk["upstream_version"] = f"{up['artefact']['file']}@{rel['tag']}" if rel else None
+            lk["dated_by"] = up["artefact"]["file"]
+        elif lk["pin"] in ("purl", "release"):
             rel = up.get("latest_release")
             lk["upstream_changed"] = rel["date"] if rel else None
             lk["upstream_version"] = rel["tag"] if rel else None

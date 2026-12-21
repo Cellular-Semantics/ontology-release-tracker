@@ -6,7 +6,7 @@ export const STATUS = {
   "stale inputs": {c: "--serious", icon: "▲", rank: 0, hint: "An input changed after this repo last took it in"},
   "unreleased changes": {c: "--warning", icon: "●", rank: 1, hint: "Commits on the default branch since the last release"},
   "up to date": {c: "--good", icon: "✓", rank: 2, hint: "Released, nothing newer upstream"},
-  "no releases": {c: "--neutral", icon: "–", rank: 3, hint: "No GitHub releases (taxonomies are used from their branch head)"},
+  "no releases": {c: "--neutral", icon: "–", rank: 3, hint: "No GitHub releases"},
   "not accessible": {c: "--critical", icon: "✕", rank: 4, hint: "Private, missing or renamed"}
 };
 export const STATUS_ORDER = Object.keys(STATUS);
@@ -52,6 +52,12 @@ export function age(iso) {
   return `${(d / 365).toFixed(1)} years ago`;
 }
 
+/** A taxonomy is published by committing its CAS JSON; its "release" is the latest commit to it. */
+export function releaseLabel(r, rel = r.latest_release) {
+  if (!rel) return null;
+  return r.artefact ? `${r.artefact.file} @ ${rel.tag}` : rel.tag;
+}
+
 export const repoHref = (id) => `./repo?id=${encodeURIComponent(id)}`;
 export const planHref = (id, depth) => `./graph?id=${encodeURIComponent(id)}${depth ? `&depth=${depth}` : ""}`;
 export const repoLink = (r) => html`<a href=${repoHref(r.id)}>${r.label}</a>`;
@@ -72,7 +78,9 @@ export function staleReason(lk, from, to) {
     return `${to.label} pins ${from.label} at ${lk.ref}; the latest release is ${lk.upstream_version}`;
   }
   if (lk.stale == null) return "unknown (no release or refresh date to compare)";
-  const up = `${from.label} ${lk.pin === "branch" ? "changed the file" : "released"} on ${day(lk.upstream_changed)}`;
+  const up = lk.dated_by
+    ? `${from.label} updated ${lk.dated_by} on ${day(lk.upstream_changed)}`
+    : `${from.label} ${lk.pin === "branch" ? "changed the file" : "released"} on ${day(lk.upstream_changed)}`;
   const down =
     lk.refreshed_by === "commit"
       ? `${to.label} last committed ${lk.file?.split("/").pop()} on ${day(lk.refreshed)}`
@@ -133,9 +141,9 @@ export function checkbox(label, {value = false} = {}) {
 export function statusTiles(counts, total) {
   const el = html`<div class="tiles" role="group" aria-label="Filter by status">
     <button class="tile" type="button" data-v="" aria-pressed="true">
-      <span class="label">All repos</span><span class="value">${total}</span><span class="hint">Tracked in tracker.yaml</span>
+      <span class="label">All ontologies</span><span class="value">${total}</span><span class="hint">Tracked in tracker.yaml</span>
     </button>
-    ${STATUS_ORDER.filter((s) => s !== "not accessible" || counts.get(s)).map((s) => html`<button class="tile" type="button" data-v=${s} aria-pressed="false">
+    ${STATUS_ORDER.filter((s) => !["not accessible", "no releases"].includes(s) || counts.get(s)).map((s) => html`<button class="tile" type="button" data-v=${s} aria-pressed="false">
       <span class="label"><span style=${`color: var(${STATUS[s].c})`} aria-hidden="true">${STATUS[s].icon}</span>${s[0].toUpperCase() + s.slice(1)}</span>
       <span class="value">${counts.get(s) ?? 0}</span><span class="hint">${STATUS[s].hint}</span>
     </button>`)}

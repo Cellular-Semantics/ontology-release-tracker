@@ -2,7 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from collector.deps import parse_makefile, parse_odk
+from collector.collect import committed_taxonomy_copies, taxonomy_artefact
+from collector.deps import parse_dendrogram_makefile, parse_makefile, parse_odk
 from collector.graph import plan, release_layers
 from collector.urls import Registry, resolve_github, resolve_purl
 
@@ -184,3 +185,44 @@ def test_full_before_follows_content_only():
     before = {x["id"]: x for x in plan("pcl", LINKS, full=True)["before"]}
     assert before["tax"]["depth"] == 2 and before["tax"]["via"] == "wmbo"
     assert "mbao" not in before  # WMBO only imports MBAO terms
+
+
+# --- taxonomies: the CAS JSON is the managed artefact ---
+
+def test_taxonomy_artefact_is_first_root_json():
+    # the export workflow uses `ls *.json | head -n 1`
+    root = ["mkdocs.yml", "CCN20230722.rdf", "CCN20230722.json", "README.md", "nanobot.toml"]
+    assert taxonomy_artefact(root) == "CCN20230722.json"
+    assert taxonomy_artefact(["b.json", "a.json"]) == "a.json"
+    assert taxonomy_artefact(["x.rdf"]) is None
+
+
+def test_dendrogram_makefile_finds_taxonomy_json():
+    deps = parse_dendrogram_makefile((FIX / "bgo-dendrograms.Makefile").read_text())
+    tax = [d for d in deps if "basal_ganglia_consensus_taxonomy" in d.url]
+    assert len(tax) == 1
+    d = tax[0]
+    assert d.url.endswith("/refs/heads/main/CS20250428.json")
+    # the committed copy is renamed, relative to the Makefile's directory
+    assert d.file == "src/dendrograms/CCN20250428.json"
+    assert (d.via, d.kind) == ("dendrograms", "content")
+
+
+def _tax(i, file):
+    return {"id": i, "repo": f"org/{i}", "default_branch": "main", "artefact": {"file": file}}
+
+
+def test_committed_taxonomy_copy_is_linked():
+    repos = [_tax("wmb-tax", "CCN20230722.json"),
+             {"id": "wmbo", "committed": {"dendrograms": {"CCN20230722.json", "CCN20230722_abc_urls.json", "Makefile"}}}]
+    [lk] = committed_taxonomy_copies(repos, [])
+    assert (lk["from"], lk["to"], lk["pin"], lk["kind"]) == ("wmb-tax", "wmbo", "branch", "content")
+    assert lk["file"] == "src/dendrograms/CCN20230722.json"
+    assert lk["url"] == "https://raw.githubusercontent.com/org/wmb-tax/refs/heads/main/CCN20230722.json"
+
+
+def test_committed_taxonomy_copy_not_doubled_when_makefile_fetches_it():
+    repos = [_tax("wmb-tax", "CCN20230722.json"),
+             {"id": "wmbo", "committed": {"dendrograms": {"CCN20230722.json"}}}]
+    existing = [{"from": "wmb-tax", "to": "wmbo", "file": "src/dendrograms/CCN20230722.json"}]
+    assert committed_taxonomy_copies(repos, existing) == []

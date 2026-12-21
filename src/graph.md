@@ -77,7 +77,7 @@ function nodeAttrs(r) {
   else if (x?.dir === "before") [fill, border, stepInk] = [T["before-fill"], T["before-ink"], T["before-ink"]];
   else if (x?.dir === "after") [fill, border, stepInk] = [T["after-fill"], T["after-ink"], T["after-ink"]];
   else if (faded) [ink, sub, border] = [T["ink-3"], T["ink-3"], T.hairline];
-  const tag = r.latest_release?.tag ?? (r.kind === "taxonomy" ? "branch head" : "no release");
+  const tag = r.artefact && r.latest_release ? `json ${r.latest_release.tag}` : r.latest_release?.tag ?? "no release";
   const step = self ? `STEP ${maxBefore + 1} · THIS REPO` : x ? (x.group === "check" ? "CHECK" : `STEP ${x.step}`) : null;
   const label = `<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="1">
     <TR><TD><FONT POINT-SIZE="12.5" COLOR="${ink}"><B>${esc(r.label)}</B></FONT></TD></TR>
@@ -165,6 +165,13 @@ display(html`<div class="card graph-card">
 function action(x, dir) {
   const other = byId.get(x.id).label, v = byId.get(x.via).label;
   const content = x.kind === "content";
+  const json = (r) => html`<code>${r.artefact.file}</code>`;
+  if (dir === "before" && byId.get(x.id).artefact) {
+    return html`Update <b>${other}</b>'s ${json(byId.get(x.id))} (its export workflow regenerates the JSON and RDF from the curation tables). ${v} takes it from the branch head, so no release is needed.`;
+  }
+  if (dir === "after" && byId.get(x.via).artefact && x.group !== "check") {
+    return html`<b>${other}</b> is built from ${v}'s ${json(byId.get(x.via))}, after ${v} updates it. Refresh its copy (<code>make</code> in <code>src/dendrograms</code> regenerates the templates), rebuild and release it.`;
+  }
   if (dir === "before") {
     if (x.pin === "pinned") return html`${v} pins a version of ${other}. Bump the pin to take a newer one.`;
     const act = x.pin === "branch" ? html`Merge the change to <b>${other}</b>'s branch` : html`Release <b>${other}</b>`;
@@ -199,7 +206,7 @@ display(html`<h2>Steps for ${me.label}</h2>
 <ol class="steps">
   ${beforeSteps.map(([n, xs]) => stepLi(n, "before", n === maxBefore ? "Before: direct inputs" : "Before: inputs of the inputs", xs.map((x) => item(x, "before"))))}
   ${stepLi(maxBefore + 1, "self", "This repo", html`<div class="item"><div class="row"><span class="name">${me.label}</span>${statusChip(me.status)}</div>
-    <p class="what">Release <b>${me.label}</b>${plan.before.length ? " once the steps above are done" : ""}.${me.stale_inputs?.length ? html` It has stale inputs from ${me.stale_inputs.map((id, i) => html`${i ? ", " : ""}${repoLink(byId.get(id))}`)}.` : ""}</p></div>`)}
+    <p class="what">${me.artefact ? html`Update <b>${me.label}</b>'s <code>${me.artefact.file}</code> (the export workflow regenerates it from the curation tables)` : html`Release <b>${me.label}</b>`}${plan.before.length ? " once the steps above are done" : ""}.${me.stale_inputs?.length ? html` It has stale inputs from ${me.stale_inputs.map((id, i) => html`${i ? ", " : ""}${repoLink(byId.get(id))}`)}.` : ""}</p></div>`)}
   ${afterSteps.map(([n, xs]) => stepLi(n, "after", n === maxBefore + 2 ? "After: repos that use it" : "After: further down the chain", xs.map((x) => item(x, "after"))))}
   ${afterCheck.length ? stepLi("?", "after check", "Check: only if they use the changed terms", afterCheck.map((x) => item(x, "after"))) : ""}
 </ol>

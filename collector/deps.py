@@ -194,6 +194,18 @@ def parse_makefile(text: str) -> list[RawDep]:
     return out
 
 
+def parse_dendrogram_makefile(text: str, base: str = "src/dendrograms") -> list[RawDep]:
+    """src/dendrograms/Makefile downloads the taxonomy (CAS JSON) that the pattern
+    templates are generated from. The rule target is the committed copy, relative to
+    the Makefile's own directory."""
+    out = []
+    for d in parse_makefile(text):
+        t = (d.name or "").split()[0] if d.name else ""
+        file = f"{base}/{t}" if t and "/" not in t and "%" not in t and "$" not in t else None
+        out.append(RawDep(d.url, "dendrograms", d.name, file, "content"))
+    return out
+
+
 def dead_makefile_urls(text: str) -> list[str]:
     """URLs on non-comment lines that parse_makefile ignores (unused rules or variables)."""
     used = {d.url for d in parse_makefile(text)}

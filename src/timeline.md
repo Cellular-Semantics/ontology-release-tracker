@@ -10,7 +10,7 @@ const theme = Generators.observe(observeTheme);
 
 # Release timeline
 
-<p class="lede">Every GitHub release of the tracked repos, one row per repo. Hover a dot for the tag; click it to open the release.</p>
+<p class="lede">Every GitHub release of the tracked ontologies, one row per repo. Hover a dot for the tag; click it to open the release. Taxonomy versions are on the <a href="./taxonomies">Taxonomies</a> page.</p>
 
 ```js
 const sinceInput = segmented([["1", "1 year"], ["2", "2 years"], ["5", "5 years"], ["100", "All"]], {label: "Since", value: "2"});
@@ -25,9 +25,10 @@ const mode = Generators.input(modeInput);
 
 ```js
 const cutoff = new Date(Date.now() - Number(since) * 365.25 * 86400000);
-const order = data.repos.map((r) => r.label);
-const byLabel = new Map(data.repos.map((r) => [r.label, r]));
-const rel = data.repos
+const onts = data.repos.filter((r) => r.kind !== "taxonomy");
+const order = onts.map((r) => r.label);
+const byLabel = new Map(onts.map((r) => [r.label, r]));
+const rel = onts
   .flatMap((r) => (r.releases ?? []).map((x) => ({repo: r.label, id: r.id, group: r.group, tag: x.tag, date: new Date(x.date), url: x.url, pre: x.prerelease})))
   .filter((x) => x.date >= cutoff);
 ```
@@ -73,4 +74,4 @@ display(mode === "chart"
     )}</div>`);
 ```
 
-<p class="small muted">${rel.length} releases since ${day(cutoff.toISOString())}. The dashed line is today. Taxonomies have no GitHub releases, so their rows stay empty.</p>
+<p class="small muted">${rel.length} releases since ${day(cutoff.toISOString())}. The dashed line is today.</p>

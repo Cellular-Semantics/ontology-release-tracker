@@ -34,16 +34,18 @@ export default {
     <a href="./" data-page="index">Overview</a>
     <a href="./graph" data-page="graph">Release plan</a>
     <a href="./timeline" data-page="timeline">Timeline</a>
+    <a href="./taxonomies" data-page="taxonomies">Taxonomies</a>
     <a href="./repo" data-page="repo">Repo details</a>
   </nav>
   <span class="spacer"></span>
   <button class="theme-toggle" data-theme-toggle type="button" aria-label="Switch between light and dark theme"><span aria-hidden="true">◐</span> <span class="when-light">Dark</span><span class="when-dark">Light</span></button>
 </div>`,
-  // four pages: a top nav reads better than a sidebar and leaves the tables full width
+  // a few pages: a top nav reads better than a sidebar and leaves the tables full width
   sidebar: false,
   pages: [
     {name: "Release plan", path: "/graph"},
     {name: "Release timeline", path: "/timeline"},
+    {name: "Taxonomies", path: "/taxonomies"},
     {name: "Repo details", path: "/repo"}
   ],
   footer: "Built nightly from GitHub. Dependencies are read from each repo's src/ontology/*-odk.yaml and *.Makefile; what is tracked is set in tracker.yaml.",

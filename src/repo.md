@@ -3,7 +3,7 @@ title: Repo details
 ---
 
 ```js
-import {statusChip, pinChip, ciChip, age, day, repoLink, ghLink, planHref, staleReason, select, table} from "./components/ui.js";
+import {releaseLabel, statusChip, pinChip, ciChip, age, day, repoLink, ghLink, planHref, staleReason, select, table} from "./components/ui.js";
 const data = FileAttachment("data/tracker.json").json();
 ```
 
@@ -39,15 +39,15 @@ ${r.note ? html`<div class="callout warn">${r.note}</div>` : ""}`);
 ```js
 const none = html`<span class="faint">–</span>`;
 display(html`<div class="tiles stats">
-  <div class="card stat"><span class="k">Latest release</span>
-    <span class="v">${r.latest_release ? ghLink(r.latest_release.url, r.latest_release.tag) : none}</span>
-    <span class="s">${r.latest_release ? `${day(r.latest_release.date)}, ${age(r.latest_release.date)}${r.latest_release.prerelease ? " · pre-release" : ""}` : "no GitHub releases"}</span></div>
-  <div class="card stat"><span class="k">Commits since release</span>
+  <div class="card stat"><span class="k">${r.artefact ? "Latest version" : "Latest release"}</span>
+    <span class="v">${r.latest_release ? ghLink(r.latest_release.url, r.artefact ? r.latest_release.tag : releaseLabel(r)) : none}</span>
+    <span class="s">${r.artefact ? html`commit to <code>${r.artefact.file}</code>, ` : ""}${r.latest_release ? `${day(r.latest_release.date)}, ${age(r.latest_release.date)}${r.latest_release.prerelease ? " · pre-release" : ""}` : "no GitHub releases"}</span></div>
+  <div class="card stat"><span class="k">Commits since ${r.artefact ? "version" : "release"}</span>
     <span class="v">${r.ahead_by ?? none}</span>
-    <span class="s">on ${r.default_branch ?? "?"}${r.head ? html`, last ${ghLink(r.head.url, day(r.head.date))}` : ""}</span></div>
-  <div class="card stat"><span class="k">Typical gap between releases</span>
+    <span class="s">${r.artefact ? "not counted: later commits only regenerate the RDF or docs; " : ""}on ${r.default_branch ?? "?"}${r.head ? html`, last ${ghLink(r.head.url, day(r.head.date))}` : ""}</span></div>
+  <div class="card stat"><span class="k">Typical gap between ${r.artefact ? "versions" : "releases"}</span>
     <span class="v">${r.cadence_days != null ? `${r.cadence_days} days` : none}</span>
-    <span class="s">${r.release_count ?? 0} releases in total</span></div>
+    <span class="s">${r.release_count ?? 0} ${r.artefact ? "versions" : "releases"} in total</span></div>
   <div class="card stat"><span class="k">CI on ${r.default_branch ?? "default branch"}</span>
     <span class="v">${ciChip(r.ci)}</span>
     <span class="s">${r.ci ? `${r.ci.name}, ${day(r.ci.date)}` : "no completed runs"}</span></div>
@@ -116,15 +116,16 @@ if (r.external?.length) display(html`<h2>Other GitHub sources</h2>
 ])}</div>`);
 ```
 
-## Releases <span class="count">${r.releases?.length ?? 0}</span>
+## ${r.artefact ? "Versions" : "Releases"} <span class="count">${r.release_count ?? 0}</span>
 
 ```js
+if (r.artefact) display(html`<p class="muted small">A taxonomy is published by committing its CAS JSON, ${ghLink(r.artefact.url, html`<code>${r.artefact.file}</code>`)} (${ghLink(r.artefact.purl, "PURL ↗")}). Each commit to it is a version; the RDF next to it is generated from the JSON.</p>`);
 display(html`<div class="card flush">${table((r.releases ?? []).slice(0, 15), [
-  {label: "Tag", render: (x) => html`<b>${ghLink(x.url, x.tag)}</b>${x.prerelease ? html` <span class="tag">pre-release</span>` : ""}`},
+  {label: r.artefact ? "Commit" : "Tag", render: (x) => html`<b>${ghLink(x.url, x.tag)}</b>${x.prerelease ? html` <span class="tag">pre-release</span>` : ""}`},
   {label: "Published", render: (x) => html`<span class="nowrap">${day(x.date)}</span><span class="sub">${age(x.date)}</span>`},
-  {label: "Title", render: (x) => x.name && !x.name.includes(x.tag.replace(/^v/, "")) ? x.name : html`<span class="faint">–</span>`}
+  {label: r.artefact ? "Message" : "Title", render: (x) => r.artefact ? x.name : x.name && !x.name.includes(x.tag.replace(/^v/, "")) ? x.name : html`<span class="faint">–</span>`}
 ], {empty: "No GitHub releases."})}</div>
-${(r.releases?.length ?? 0) > 15 ? html`<p class="small faint">Showing the latest 15 of ${r.releases.length}. ${ghLink(`${r.url}/releases`, "All releases ↗")}</p>` : ""}`);
+${(r.release_count ?? 0) > 15 ? html`<p class="small faint">Showing the latest 15 of ${r.release_count}. ${ghLink(r.artefact ? `${r.url}/commits/${r.default_branch}/${r.artefact.file}` : `${r.url}/releases`, r.artefact ? "Full history ↗" : "All releases ↗")}</p>` : ""}`);
 ```
 
 ```js

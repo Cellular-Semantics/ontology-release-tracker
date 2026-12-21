@@ -3,21 +3,23 @@ title: Overview
 ---
 
 ```js
-import {STATUS, statusChip, ciChip, age, day, repoLink, repoHref, ghLink, statusTiles, segmented, table, planHref} from "./components/ui.js";
+import {releaseLabel, STATUS, statusChip, ciChip, age, day, repoLink, repoHref, ghLink, statusTiles, segmented, table, planHref} from "./components/ui.js";
 const data = FileAttachment("data/tracker.json").json();
 ```
 
 ```js
 const byId = new Map(data.repos.map((r) => [r.id, r]));
+// ontologies only; taxonomies have their own page
+const onts = data.repos.filter((r) => r.kind !== "taxonomy");
 const gen = new Date(data.generated_at);
 ```
 
 # Overview
 
-<p class="lede">Releases of the BICAN brain ontologies, the taxonomies they are built from, and their obophenotype upstreams. Updated ${age(data.generated_at)} (${gen.toISOString().slice(0, 16).replace("T", " ")} UTC).</p>
+<p class="lede">Releases of the BICAN brain ontologies and their obophenotype upstreams. The taxonomies they are built from are on the <a href="./taxonomies">Taxonomies</a> page. Updated ${age(data.generated_at)} (${gen.toISOString().slice(0, 16).replace("T", " ")} UTC).</p>
 
 ```js
-const status = view(statusTiles(d3.rollup(data.repos, (v) => v.length, (r) => r.status), data.repos.length));
+const status = view(statusTiles(d3.rollup(onts, (v) => v.length, (r) => r.status), onts.length));
 ```
 
 ```js
@@ -25,7 +27,7 @@ const group = view(segmented([["", "All groups"], ...data.groups.map((g) => [g, 
 ```
 
 ```js
-const rows = data.repos
+const rows = onts
   .filter((r) => (!status || r.status === status) && (!group || r.group === group))
   .sort((a, b) => STATUS[a.status].rank - STATUS[b.status].rank || a.label.localeCompare(b.label));
 
@@ -44,10 +46,10 @@ display(html`<div class="card" style="padding: 4px 8px">${table(rows, [
 ], {empty: "No repo matches the filter."})}</div>`);
 ```
 
-<p class="small muted"><b>Stale inputs</b>: an upstream released (or, for a branch dependency, changed the file) after this repo last took it in. "Took it in" is the last commit to the committed import or component file, or the repo's last release for files fetched at build time. Each repo's page shows the comparison file by file.</p>
+<p class="small muted"><b>Stale inputs</b>: an upstream released (or, for a branch dependency, changed the file) after this repo last took it in. "Took it in" is the last commit to the committed import or component file, or the repo's last release for files fetched at build time. An input from a taxonomy is dated by the taxonomy's CAS JSON (see <a href="./taxonomies">Taxonomies</a>). Each repo's page shows the comparison file by file.</p>
 
 ```js
-const notes = data.repos.filter((r) => r.note);
+const notes = onts.filter((r) => r.note);
 if (notes.length) display(html`<h2>Notes</h2><div class="card">${notes.map((r) => html`<p style="margin:0.3rem 0"><b>${repoLink(r)}</b> <span class="faint small">${r.repo}</span><br>${r.note}</p>`)}</div>`);
 ```
 

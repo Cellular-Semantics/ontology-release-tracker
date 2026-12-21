@@ -52,25 +52,28 @@ function linkRows(edges, side) {
   return edges.flatMap((e) => e.links.map((l) => ({
     repo: byId.get(side === "in" ? e.from : e.to),
     pin: e.pin,
+    kind: l.kind,
     path: l.path,
     file: l.file,
     upstream: [l.upstream_version, day(l.upstream_changed)].filter(Boolean).join(" · "),
     refreshed: l.refreshed ? `${day(l.refreshed)} · ${l.refreshed_by}` : "",
     stale: l.stale,
     why: staleReason(l, byId.get(e.from), byId.get(e.to)),
+    lands: l.lands,
     url: l.url
   })));
 }
 function linkTable(rows) {
   if (!rows.length) return html`<p class="muted">None found.</p>`;
   return Inputs.table(rows, {
-    columns: ["repo", "pin", "stale", "path", "file", "upstream", "refreshed"],
-    header: {repo: "Repo", pin: "Link", path: "Upstream file", file: "Lands in", upstream: "Upstream version", refreshed: "Taken in", stale: "Stale?"},
+    columns: ["repo", "pin", "kind", "stale", "path", "file", "upstream", "refreshed"],
+    header: {repo: "Repo", pin: "Link", kind: "Carries", path: "Upstream file", file: "Lands in", upstream: "Upstream version", refreshed: "Taken in", stale: "Stale?"},
     format: {
       repo: repoLink,
       pin: pinBadge,
       path: (p, i) => ghLink(rows[i].url, html`<code style="font-size:11px">${p ?? "?"}</code>`),
-      file: (f) => html`<code style="font-size:11px">${f?.replace("src/ontology/", "") ?? "(build time)"}</code>`,
+      kind: (k) => (k === "content" ? "content" : "terms"),
+      file: (f, i) => html`<code style="font-size:11px">${(f ?? rows[i].lands)?.replace("src/ontology/", "") ?? "(build time)"}</code>`,
       stale: (s, i) => html`<span title=${rows[i].why}>${s == null ? "?" : s ? "🔴 yes" : "no"}</span>`
     },
     layout: "auto",
@@ -81,7 +84,7 @@ function linkTable(rows) {
 display(linkTable(linkRows(data.edges.filter((e) => e.to === id), "in")));
 ```
 
-<p class="muted" style="font-size:13px">"Taken in" is the last commit to the committed import or component file (<i>commit</i>), or the repo's last release when the file is only fetched at build time (<i>release</i>). Hover "Stale?" for the comparison.</p>
+<p class="muted" style="font-size:13px">"Carries": <i>content</i> = the file is merged in as is (component, bridge, taxonomy), so its changes pass on to this repo's users; <i>terms</i> = an import of the terms this repo uses. "Taken in" is the last commit to the committed import or component file (<i>commit</i>), or the repo's last release when the file is only fetched at build time (<i>release</i>). Hover "Stale?" for the comparison.</p>
 
 ## Used by (downstreams)
 
@@ -93,6 +96,12 @@ display(linkTable(linkRows(data.edges.filter((e) => e.from === id), "out")));
 display(r.external?.length ? html`<h2>Other GitHub sources</h2>
 <p class="muted">Files this repo pulls from GitHub repos that are not tracked here.</p>
 <ul>${r.external.map((x) => html`<li>${ghLink(`https://github.com/${x.repo}`, x.repo)} <span class="muted">(${x.pins.join(", ")})</span></li>`)}</ul>` : "");
+```
+
+```js
+display(r.ignored_urls?.length ? html`<details><summary class="muted">Ignored Makefile URLs (${r.ignored_urls.length})</summary>
+<p class="muted" style="font-size:12px">On non-comment lines, but in rules or variables nothing else in the Makefile uses (e.g. download rules for other atlases' bridges), so they are not counted as dependencies.</p>
+<ul style="font-size:12px">${r.ignored_urls.map((x) => html`<li><code>${x.url}</code></li>`)}</ul></details>` : "");
 ```
 
 ## Releases

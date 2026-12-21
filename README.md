@@ -44,6 +44,16 @@ given ontology. A GitHub Action rebuilds it every night and publishes it on GitH
     last release.
   - If a repo's release process refreshes imports without committing them, the site
     reports those imports as stale when they aren't.
+- **Kind of link:** *content* (an ODK component, or a Makefile download that becomes
+  a component, bridge or template input: comp files, Uberon bridges, taxonomy RDF) or
+  *import* (an ODK import, a mirror, a mapping set: a slice of the terms used). Makefile
+  variables are expanded, and download rules nothing else in the Makefile uses are
+  ignored (each atlas Makefile has rules for every atlas's bridge but builds only its own).
+- **Chains:** "direct" lists every repo linked to the selected one. "Full chain" follows
+  the change only through content links. Importers are listed at the first step and,
+  further on, under *check* (they need a refresh only if they use the changed terms).
+  A file served back under the same name (Uberon's atlas bridges) carries the change
+  only to that file's users.
 - **Release order:** layers over purl/release links only. Branch links don't order
   releases. Repos that import each other's releases (CL ⇄ Uberon) are reported as a
   cycle and share a step.

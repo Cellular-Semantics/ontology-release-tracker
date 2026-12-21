@@ -7,7 +7,8 @@ on its next build, whatever the upstream's release state.
 
 from __future__ import annotations
 
-from collections import defaultdict, deque
+from collections import defaultdict
+from pathlib import PurePosixPath
 
 RELEASE_PINS = {"purl", "release"}
 
@@ -88,33 +89,115 @@ def release_layers(nodes: list[str], edges: list[dict]) -> tuple[list[list[str]]
     return [sorted(layer) for layer in layers], [c for c in comps if len(c) > 1]
 
 
-def plan(node: str, edges: list[dict], full: bool) -> dict[str, list[dict]]:
-    """What to release/merge before `node` and what to refresh after it.
+def _base(p: str | None) -> str | None:
+    """File basename, minus the 'new-' prefix of freshly built bridge files, so
+    new-uberon-bridge-to-mba.owl and uberon-bridge-to-mba.owl count as one file."""
+    if not p:
+        return None
+    n = PurePosixPath(p).name
+    return n[4:] if n.startswith("new-") else n
 
-    Direct neighbours via any pin. With full=True:
-      before: the walk continues past upstreams reached through a release-pinned
-        edge (that upstream must itself be released, so its inputs matter); a
-        branch edge stops it, since only the merge is needed.
-      after: the walk follows every edge, since each downstream that takes the
-        change passes it on to its own downstreams.
+
+def plan(node: str, links: list[dict], full: bool) -> dict[str, list[dict]]:
+    """What to release/merge before `node`, and what to refresh after it.
+
+    `links` are file-level dependencies: from, to, pin, kind (content | import),
+    path (the upstream file) and lands (the file it becomes in the downstream).
+
+    direct: every repo linked to `node`, either way.
+
+    full: the change is followed only where it actually travels.
+      - Through *content* links (components, bridges, taxonomy files): the file
+        is merged in as is, so its changes reach the downstream's outputs.
+      - Not through *import* links: an import takes a slice of terms. After:
+        a repo reached that way beyond the first step is listed as "check" (it
+        matters only if it uses the changed terms) and the walk stops. Before:
+        an upstream's own imports don't change what it passes on, so they are left out.
+      - Pass-through files: a repo that serves a file under the same name it
+        received (Uberon takes MBAO's new-uberon-bridge-to-mba.owl and serves
+        uberon-bridge-to-mba.owl back to MBAO) passes the change on only through
+        that file. Every other content input goes into the repo's build, and
+        reaches all of its content outputs except pass-through ones.
     """
+    ins, outs = defaultdict(list), defaultdict(list)
+    for lk in links:
+        if lk["from"] != lk["to"]:
+            outs[lk["from"]].append(lk)
+            ins[lk["to"]].append(lk)
 
-    def walk(start: str, forward: bool) -> list[dict]:
-        nbrs = defaultdict(list)
-        for e in edges:
-            a, b = (e["from"], e["to"]) if forward else (e["to"], e["from"])
-            if a != b:
-                nbrs[a].append((b, e["pin"]))
+    def through(d: str):
+        """(passthrough in-links by basename, passthrough out-links by basename) of repo d."""
+        out_names = {_base(lk["path"]) for lk in outs[d] if lk["kind"] == "content"} - {None}
+        in_names = {_lands_base(lk) for lk in ins[d] if lk["kind"] == "content"} - {None}
+        shared = out_names & _strip(in_names)
+        p_in = [lk for lk in ins[d] if lk["kind"] == "content" and _strip({_lands_base(lk)}) & shared]
+        p_out = [lk for lk in outs[d] if lk["kind"] == "content" and _base(lk["path"]) in shared]
+        return p_in, p_out
+
+    def next_links(v: str, arrived: list[dict] | None, forward: bool) -> list[tuple[dict, str]]:
+        if arrived is None:  # the start: everything it touches directly
+            return [(lk, "do") for lk in (outs[v] if forward else ins[v])]
+        p_in, p_out = through(v)
+        res: list[tuple[dict, str]] = []
+        if forward:
+            got = _strip({_lands_base(lk) for lk in arrived})
+            # pass-through files go on under the same name
+            res += [(lk, "do") for lk in p_out if _base(lk["path"]) in got]
+            if any(lk not in p_in for lk in arrived):  # a build input: every built output
+                res += [(lk, "do") for lk in outs[v] if lk["kind"] == "content" and lk not in p_out]
+                res += [(lk, "check") for lk in outs[v] if lk["kind"] == "import"]
+        else:
+            need = {_base(lk["path"]) for lk in arrived}
+            res += [(lk, "do") for lk in p_in if _strip({_lands_base(lk)}) & need]
+            if any(lk not in p_out for lk in arrived):  # v builds it: its build inputs
+                res += [(lk, "do") for lk in ins[v] if lk["kind"] == "content" and lk not in p_in]
+        return res
+
+    def walk(forward: bool) -> list[dict]:
         seen: dict[str, dict] = {}
-        q = deque([(start, 0)])
-        while q:
-            v, d = q.popleft()
-            for w, pin in sorted(nbrs[v]):
-                if w == start or w in seen:
-                    continue
-                seen[w] = {"id": w, "depth": d + 1, "via": v, "pin": pin}
-                if full and (forward or pin in RELEASE_PINS):
-                    q.append((w, d + 1))
-        return sorted(seen.values(), key=lambda x: (x["depth"], x["id"]))
+        level = [(node, None, [node])]  # (repo, links the change arrived by, path)
+        depth = 0
+        while level:
+            depth += 1
+            found: dict[str, dict] = {}
+            for v, arrived, path in level:
+                for lk, group in next_links(v, arrived, forward):
+                    w = lk["to"] if forward else lk["from"]
+                    if w == node:
+                        continue
+                    prev = seen.get(w)
+                    if prev and not (prev["group"] == "check" and group == "do"):
+                        continue
+                    cur = found.get(w)
+                    if cur is None or (cur["group"] == "check" and group == "do"):
+                        found[w] = {"id": w, "depth": depth, "via": v, "group": group,
+                                    "path": path + [w], "links": [lk]}
+                    elif cur["group"] == group and cur["via"] == v and lk not in cur["links"]:
+                        cur["links"].append(lk)
+            seen.update(found)
+            if not full:
+                break
+            level = []
+            for w, x in found.items():
+                arrived = [lk for lk in x["links"] if lk["kind"] == "content"]
+                if x["group"] == "do" and arrived:
+                    level.append((w, arrived, x["path"]))
+        res = []
+        for x in sorted(seen.values(), key=lambda x: (x["depth"], x["group"] != "do", x["id"])):
+            lks = x.pop("links")
+            main = [lk for lk in lks if lk["kind"] == "content"] or lks  # describe by the content link
+            pin = min((lk["pin"] for lk in main), key=lambda p: ("purl", "release", "branch", "pinned").index(p))
+            res.append({**x, "kind": main[0]["kind"], "pin": pin,
+                        "files": sorted({(lk["path"] or "?").split("/")[-1] for lk in main})})
+        return res
 
-    return {"before": walk(node, forward=False), "after": walk(node, forward=True)}
+    return {"before": walk(forward=False), "after": walk(forward=True)}
+
+
+def _lands_base(lk: dict) -> str | None:
+    return _base(lk.get("lands"))
+
+
+def _strip(names: set) -> set:
+    """Basenames, minus the 'new-' prefix of freshly built bridge files."""
+    return {n[4:] if n and n.startswith("new-") else n for n in names} - {None}

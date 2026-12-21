@@ -21,7 +21,7 @@ const focus = view(Inputs.select([null, ...data.repos.map((r) => r.id)], {
 }));
 const depth = view(Inputs.radio(["direct", "full"], {
   label: "Show",
-  value: "direct",
+  value: new URLSearchParams(location.search).get("depth") === "full" ? "full" : "direct",
   format: (x) => (x === "direct" ? "direct dependencies" : "full chain")
 }));
 const onlyPlan = view(Inputs.toggle({label: "Only edges on the plan", value: false}));
@@ -31,6 +31,10 @@ const onlyPlan = view(Inputs.toggle({label: "Only edges on the plan", value: fal
 const plan = focus ? data.plans[focus][depth] : {before: [], after: []};
 const beforeIds = new Set(plan.before.map((x) => x.id));
 const afterIds = new Set(plan.after.map((x) => x.id));
+const planOf = new Map([...plan.before.map((x) => [x.id, {...x, dir: "before"}]), ...plan.after.map((x) => [x.id, {...x, dir: "after"}])]);
+const maxBefore = d3.max(plan.before, (x) => x.depth) ?? 0;
+// step numbers in the order to act: before-steps count up to the selected repo, after-steps on from it
+const stepOf = (x) => (x.dir === "before" ? maxBefore - x.depth + 1 : maxBefore + 1 + x.depth);
 // edges on the plan: before -> via (towards focus), via -> after
 const hot = new Set([
   ...plan.before.map((x) => `${x.id}>${x.via}`),
@@ -40,14 +44,18 @@ const hot = new Set([
 const q = (s) => `"${String(s).replace(/"/g, '\\"')}"`;
 function nodeAttrs(r) {
   const s = STATUS[r.status] ?? STATUS["not accessible"];
+  const x = planOf.get(r.id);
   let fill = s.bg;
   if (r.id === focus) fill = "#ffe066";
-  else if (beforeIds.has(r.id)) fill = "#d0ebff";
-  else if (afterIds.has(r.id)) fill = "#e5dbff";
-  const faded = focus && r.id !== focus && !beforeIds.has(r.id) && !afterIds.has(r.id);
+  else if (x?.group === "check") fill = "#f8f9fa";
+  else if (x?.dir === "before") fill = "#d0ebff";
+  else if (x?.dir === "after") fill = "#e5dbff";
+  const faded = focus && r.id !== focus && !x;
   const tag = r.latest_release?.tag ?? (r.kind === "taxonomy" ? "branch head" : "no release");
+  const step = r.id === focus ? `step ${maxBefore + 1}` : x ? (x.group === "check" ? "check" : `step ${stepOf(x)}`) : null;
   return [
-    `label=${q(`${r.label}\n${tag}`)}`,
+    `label=${q(`${r.label}\n${tag}${step ? `\n${step}` : ""}`)}`,
+    `style=${q(x?.group === "check" ? "filled,rounded,dashed" : "filled,rounded")}`,
     `fillcolor=${q(fill)}`,
     `color=${q(faded ? "#ced4da" : s.color)}`,
     `fontcolor=${q(faded ? "#adb5bd" : "#212529")}`,
@@ -62,19 +70,22 @@ function nodeAttrs(r) {
 const RANK = {purl: 0, release: 1, branch: 2, pinned: 3};
 const pairs = d3.groups(data.edges, (e) => `${e.from}>${e.to}`).map(([key, es]) => {
   const pin = es.map((e) => e.pin).sort((a, b) => RANK[a] - RANK[b])[0];
-  return {key, from: es[0].from, to: es[0].to, pin, stale: es.some((e) => e.stale), edges: es};
+  const kind = es.some((e) => e.kind === "content") ? "content" : "import";
+  return {key, from: es[0].from, to: es[0].to, pin, kind, stale: es.some((e) => e.stale), edges: es};
 });
 function edgeAttrs(p) {
   const isHot = hot.has(p.key);
   const faded = focus && !isHot;
   const base = p.stale ? "#e03131" : "#495057";
   const lines = p.edges.flatMap((e) => e.links.map((l) =>
-    `${PIN[e.pin]?.label ?? e.pin}: ${l.path ?? "?"} → ${l.file?.replace("src/ontology/", "") ?? "(build time)"}${l.stale ? " [stale]" : ""}`));
+    `${l.kind === "content" ? "content" : "terms"}, ${PIN[e.pin]?.label ?? e.pin}: ${l.path ?? "?"} → ${(l.file ?? l.lands ?? "(build time)").replace("src/ontology/", "")}${l.stale ? " [stale]" : ""}`));
   return [
     `style=${PIN[p.pin]?.style ?? "solid"}`,
     `color=${q(faded ? base + "30" : base)}`,
-    `penwidth=${isHot ? 2.5 : 1.2}`,
-    `arrowsize=0.7`,
+    `penwidth=${isHot ? 2.5 : p.kind === "content" ? 1.4 : 0.9}`,
+    // filled arrowhead: content merged in as is; open arrowhead: an import of terms
+    `arrowhead=${p.kind === "content" ? "normal" : "empty"}`,
+    `arrowsize=0.75`,
     // only release links order the layout; branch links would tangle it
     `constraint=${p.pin === "purl" || p.pin === "release"}`,
     `tooltip=${q(`${byId.get(p.from).label} → ${byId.get(p.to).label}\n${lines.join("\n")}`)}`
@@ -93,44 +104,62 @@ const src = `digraph {
 <div class="card" style="overflow:auto">${dot`${src}`}</div>
 
 <p class="muted" style="font-size:13px">
-Columns follow the release order below, left to right. Edges: <b>solid</b> = PURL import or latest-release asset (a <i>release</i> is needed), <b>dashed</b> = only files from a branch head (only a <i>merge</i> is needed), <b>dotted</b> = pinned version. <span style="color:#e03131">Red</span> = at least one stale link. Node border = status. Selected repo in yellow, things to do <span style="background:#d0ebff">before</span> it in blue, things to do <span style="background:#e5dbff">after</span> it in purple. Hover an edge for the files it carries; click a node for details.
+Columns follow the release order below, left to right. Arrowhead: <b>filled</b> = <i>content</i> (a component, bridge or taxonomy file merged in as is), <b>hollow</b> = <i>import</i> of the terms the repo uses. Line: <b>solid</b> = PURL or latest-release asset (a <i>release</i> is needed), <b>dashed</b> = only files from a branch head (a <i>merge</i> is enough), <b>dotted</b> = pinned version. <span style="color:#e03131">Red</span> = at least one stale link. Node border = status. Selected repo in yellow with its step number; <span style="background:#d0ebff">before</span> it in blue, <span style="background:#e5dbff">after</span> it in purple, dashed grey = <i>check</i>. Hover an edge for the files it carries; click a node for details.
 </p>
 
 ```js
+const via = (x) => html`${x.path.map((id, i) => html`${i ? " → " : ""}${i === x.path.length - 1 ? html`<b>${byId.get(id).label}</b>` : byId.get(id).label}`)}`;
+const files = (x) => html`<code style="font-size:11px">${x.files.join(", ")}</code>`;
 function stepText(x, dir) {
-  const other = byId.get(x.id), via = byId.get(x.via);
-  const p = x.pin;
+  const other = byId.get(x.id).label, v = byId.get(x.via).label;
+  const p = x.pin, content = x.kind === "content";
   if (dir === "before") {
-    if (p === "branch") return html`Merge the change to <b>${other.label}</b>'s branch. ${via.label} pulls the file from the branch head, so no release is needed.`;
-    if (p === "pinned") return html`${via.label} uses a pinned version of ${other.label}. Bump the pin by hand if you need the new one.`;
-    return html`Release <b>${other.label}</b>. ${via.label} ${p === "purl" ? "imports it by PURL" : "downloads its latest release asset"}, so it gets the new version only after the release.`;
+    if (p === "pinned") return html`${v} pins a version of ${other}. Bump the pin to take a newer one.`;
+    const act = p === "branch" ? html`Merge the change to <b>${other}</b>'s branch` : html`Release <b>${other}</b>`;
+    const how = content
+      ? `${v} merges ${other}'s file in as is`
+      : `${v} imports the ${other} terms it uses`;
+    const when = p === "branch" ? "from the branch head, so no release is needed" : "from its latest release";
+    return html`${act}. ${how}, ${when}.`;
   }
-  if (p === "branch") return html`<b>${other.label}</b> pulls ${via.label}'s file from the branch head. It picks up the change on its next build after ${via.label} merges; rebuild and release it.`;
-  if (p === "pinned") return html`<b>${other.label}</b> uses a pinned version of ${via.label}. Bump the pin by hand.`;
-  return html`<b>${other.label}</b> ${p === "purl" ? "imports" : "downloads"} ${via.label}'s release. After ${via.label} releases, refresh its imports or components and release it.`;
+  if (x.group === "check") return html`<b>${other}</b> imports ${v}'s terms. Refresh its imports and release only if it uses terms that changed.`;
+  if (p === "pinned") return html`<b>${other}</b> pins a version of ${v}. Bump the pin if it needs the change.`;
+  const when = p === "branch" ? `on its next build after ${v} merges` : `after ${v} releases`;
+  return content
+    ? html`<b>${other}</b> merges ${v}'s file in as is, ${when}. Rebuild and release it.`
+    : html`<b>${other}</b> imports ${v}'s terms, ${when}. Refresh its imports and release it.`;
 }
 function stepsTable(list, dir) {
   if (!list.length) return html`<p class="muted">Nothing.</p>`;
   const ordered = dir === "before" ? [...list].sort((a, b) => b.depth - a.depth || a.id.localeCompare(b.id)) : list;
   return html`<table>
-    <thead><tr><th>Step</th><th>Repo</th><th>Status</th><th>Link</th><th>What to do</th></tr></thead>
+    <thead><tr><th>Step</th><th>Repo</th><th>Status</th><th>Link</th><th>Path</th><th>Files</th><th>What to do</th></tr></thead>
     <tbody>${ordered.map((x) => html`<tr>
-      <td>${dir === "before" ? ordered[0].depth - x.depth + 1 : x.depth}</td>
+      <td>${stepOf({...x, dir})}</td>
       <td>${repoLink(byId.get(x.id))}</td>
       <td>${badge(byId.get(x.id).status)}</td>
-      <td>${pinBadge(x.pin)}</td>
+      <td>${pinBadge(x.pin)}<br><span class="muted" style="font-size:11px">${x.kind === "content" ? "content" : "terms"}</span></td>
+      <td style="font-size:12px">${dir === "before" ? html`${[...x.path].reverse().map((id, i, a) => html`${i ? " → " : ""}${id === x.id ? html`<b>${byId.get(id).label}</b>` : byId.get(id).label}`)}` : via(x)}</td>
+      <td>${files(x)}</td>
       <td>${stepText(x, dir)}</td>
     </tr>`)}</tbody></table>`;
 }
 ```
 
 ```js
+const afterDo = plan.after.filter((x) => x.group === "do");
+const afterCheck = plan.after.filter((x) => x.group === "check");
 display(focus ? html`
 <h2>Before releasing ${byId.get(focus).label}</h2>
 ${stepsTable(plan.before, "before")}
 <h2>After releasing ${byId.get(focus).label}</h2>
-${stepsTable(plan.after, "after")}
-${depth === "direct" ? html`<p class="muted">Showing direct dependencies only. Choose "full chain" to follow them further.</p>` : html`<p class="muted">Full chain: upstreams are followed past each one that must be <i>released</i> (its own inputs then matter too) and stop at branch dependencies. Downstreams are followed through every link.</p>`}
+${stepsTable(afterDo, "after")}
+${afterCheck.length ? html`<h3>Check: only if they use the changed terms</h3>
+<p class="muted">These repos import terms from a repo that takes in ${byId.get(focus).label}'s change. An import is a slice: they need a refresh only if the terms they use changed. The chain stops here.</p>
+${stepsTable(afterCheck, "after")}` : ""}
+${depth === "direct"
+  ? html`<p class="muted"><b>Direct dependencies</b>: only the repos that use ${byId.get(focus).label}'s files themselves, or whose files it uses. Choose "full chain" to follow the change further.</p>`
+  : html`<p class="muted"><b>Full chain</b> follows the change only where it actually travels. Through <i>content</i> links (components, bridges, taxonomy files merged in as is), a change reaches the next repo's outputs, so the chain goes on. An <i>import</i> takes only the terms a repo uses, so the chain stops there: the first step lists importers as normal; further on they are listed under <i>check</i>. Before-chains leave out upstreams' own imports. A file a repo serves straight back under the same name (Uberon's atlas bridges) carries the change only to that file's users.</p>`}
 ` : html`<p class="muted">Pick a repo to see its release plan.</p>`);
 ```
 

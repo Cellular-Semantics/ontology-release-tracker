@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 
 import yaml
 
-from .deps import RawDep, parse_makefile, parse_odk
+from .deps import RawDep, dead_makefile_urls, parse_makefile, parse_odk
 from .github import GitHub
 from .graph import plan, release_layers
 from .urls import Registry
@@ -79,7 +79,10 @@ def collect_repo(gh: GitHub, r: dict) -> dict:
             raw += parse_odk(gh.file(full, f"{ONT}/{name}", branch) or "")
         elif name.endswith(".Makefile"):
             odk_files.append(f"{ONT}/{name}")
-            raw += parse_makefile(gh.file(full, f"{ONT}/{name}", branch) or "")
+            text = gh.file(full, f"{ONT}/{name}", branch) or ""
+            raw += parse_makefile(text)
+            out.setdefault("ignored_urls", []).extend(
+                {"file": f"{ONT}/{name}", "url": u} for u in dead_makefile_urls(text))
     out["odk_files"] = odk_files
     out["raw_deps"] = raw
     out["committed"] = {
@@ -89,16 +92,23 @@ def collect_repo(gh: GitHub, r: dict) -> dict:
     return out
 
 
+def _lands(rd: RawDep) -> str | None:
+    """The file a dependency becomes in the downstream: the ODK import/component
+    file, or the target of the Makefile rule that downloads it."""
+    return rd.file or (rd.name.split()[0] if rd.via == "makefile" and rd.name else None)
+
+
 def _landing_file(rd: RawDep, resolved_path: str | None, committed: dict) -> str | None:
     """The committed repo file a dependency lands in, if there is one."""
     if rd.file:
         d, base = PurePosixPath(rd.file).parent.name, PurePosixPath(rd.file).name
         return rd.file if base in committed.get(d, set()) else None
-    if resolved_path:
-        base = PurePosixPath(resolved_path).name
-        for d in ("components", "imports"):
-            if base in committed.get(d, set()):
-                return f"{ONT}/{d}/{base}"
+    for p in (_lands(rd), resolved_path):
+        if p and "%" not in p:
+            base = PurePosixPath(p).name
+            for d in ("components", "imports"):
+                if base in committed.get(d, set()):
+                    return f"{ONT}/{d}/{base}"
     return None
 
 
@@ -128,21 +138,27 @@ def collect(config_path: Path, cache_dir: Path | None, workers: int = 8) -> dict
                 continue
             links.append({
                 "from": target, "to": r["id"], "pin": res.pin, "ref": res.ref, "path": res.path,
-                "url": rd.url, "via": rd.via, "name": rd.name,
+                "url": rd.url, "via": rd.via, "name": rd.name, "kind": rd.kind, "lands": _lands(rd),
                 "file": _landing_file(rd, res.path, r["committed"]),
             })
         r["external"] = [{"repo": k, "pins": sorted(v)} for k, v in sorted(external.items())]
     for e in cfg.get("extra_edges") or []:
         links.append({"from": e["from"], "to": e["to"], "pin": e["pin"], "ref": e.get("ref"),
                       "path": e.get("path"), "url": e.get("url"), "via": "tracker.yaml",
-                      "name": e.get("note"), "file": e.get("file")})
+                      "name": e.get("note"), "file": e.get("file"),
+                      "kind": e.get("kind", "content"), "lands": e.get("file")})
     # one link per (from, to, pin, path); prefer the one that knows its landing file
     # (the same URL often appears in both the ODK config and the Makefile)
     uniq = {}
     for lk in links:
         k = (lk["from"], lk["to"], lk["pin"], lk["path"])
-        if k not in uniq or (lk["file"] and not uniq[k]["file"]):
+        prev = uniq.get(k)
+        if prev is None or (lk["file"] and not prev["file"]):
+            if prev and prev["kind"] == "content":
+                lk["kind"] = "content"
             uniq[k] = lk
+        elif lk["kind"] == "content":
+            prev["kind"] = "content"
     links = list(uniq.values())
 
     # --- staleness per link ---
@@ -156,6 +172,11 @@ def collect(config_path: Path, cache_dir: Path | None, workers: int = 8) -> dict
             c = gh.last_commit(up["repo"], lk["ref"], lk["path"])
             lk["upstream_changed"] = c["date"] if c else None
             lk["upstream_version"] = f"{lk['ref']}@{c['sha']}" if c else None
+        elif lk["pin"] == "pinned":
+            # a fixed tag: stale when the upstream has released since
+            rel = up.get("latest_release")
+            lk["upstream_changed"] = rel["date"] if rel else None
+            lk["upstream_version"] = rel["tag"] if rel else None
         else:
             lk["upstream_changed"] = lk["upstream_version"] = None
         # Makefile URLs are fetched at build time (usually .PHONY targets; a committed
@@ -169,6 +190,10 @@ def collect(config_path: Path, cache_dir: Path | None, workers: int = 8) -> dict
             lk["refreshed"], lk["refreshed_by"] = (rel["date"], "release") if rel else (None, None)
         lk["stale"] = (lk["upstream_changed"] > lk["refreshed"]
                        if lk["upstream_changed"] and lk["refreshed"] else None)
+        if lk["pin"] == "pinned":
+            norm = lambda t: (t or "").lstrip("v")
+            known = lk["ref"] and "$" not in lk["ref"] and lk["upstream_version"]
+            lk["stale"] = norm(lk["ref"]) != norm(lk["upstream_version"]) if known else None
         return lk
 
     with ThreadPoolExecutor(workers) as ex:
@@ -178,6 +203,7 @@ def collect(config_path: Path, cache_dir: Path | None, workers: int = 8) -> dict
     for lk in links:
         edges_by[(lk["from"], lk["to"], lk["pin"])].append(lk)
     edges = [{"from": a, "to": b, "pin": p, "stale": any(x["stale"] for x in ls),
+              "kind": "content" if any(x["kind"] == "content" for x in ls) else "import",
               "links": sorted(ls, key=lambda x: (x["path"] or "", x["file"] or ""))}
              for (a, b, p), ls in sorted(edges_by.items())]
 
@@ -200,7 +226,7 @@ def collect(config_path: Path, cache_dir: Path | None, workers: int = 8) -> dict
 
     ids = [r["id"] for r in repos]
     layers, cycles = release_layers(ids, edges)
-    plans = {i: {"direct": plan(i, edges, full=False), "full": plan(i, edges, full=True)} for i in ids}
+    plans = {i: {"direct": plan(i, links, full=False), "full": plan(i, links, full=True)} for i in ids}
 
     # --- untracked ODK repos in the discovery orgs ---
     tracked = {r["repo"].lower() for r in cfg["repos"]}

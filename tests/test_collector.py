@@ -75,7 +75,9 @@ def test_parse_odk_wmbo_imports_cl_by_purl():
 def test_parse_makefile_pcl():
     urls = {d.url: d for d in parse_makefile((FIX / "pcl.Makefile").read_text())}
     assert "https://github.com/Cellular-Semantics/whole_mouse_brain_ontology/releases/latest/download/wmbo-pcl-comp.owl" in urls
-    assert urls["https://github.com/Cellular-Semantics/whole_human_brain_ontology/raw/main/whbo-pcl-comp.owl"].name == "WHBO_BASE_EXT_URL"
+    # named after the rule that downloads it, and merged in as a component
+    whbo = urls["https://github.com/Cellular-Semantics/whole_human_brain_ontology/raw/main/whbo-pcl-comp.owl"]
+    assert whbo.name == "$(COMPONENTSDIR)/whbo-pcl-comp.owl" and whbo.kind == "content"
     # URLs in comments are skipped
     assert not any("/issues/" in u for u in urls)
 
@@ -90,20 +92,50 @@ def test_parse_makefile_uberon_pulls_mbao_bridge():
     assert any("mouse_brain_atlas_ontology/main/src/ontology/new-bridges" in u for u in urls)
 
 
-# CL <-> WMBO: CL takes WMBO's component from main (branch), WMBO imports CL (purl).
-# CL <-> Uberon: both import each other by PURL, a real release cycle.
-EDGES = [
-    {"from": "cl", "to": "wmbo", "pin": "purl"},
-    {"from": "wmbo", "to": "cl", "pin": "branch"},
-    {"from": "wmbo", "to": "pcl", "pin": "release"},
-    {"from": "cl", "to": "pcl", "pin": "purl"},
-    {"from": "uberon", "to": "cl", "pin": "purl"},
-    {"from": "cl", "to": "uberon", "pin": "purl"},
-    {"from": "mbao", "to": "wmbo", "pin": "branch"},
-    {"from": "uberon", "to": "mbao", "pin": "purl"},
-    {"from": "tax", "to": "wmbo", "pin": "branch"},
+def test_parse_makefile_skips_unused_rules_and_expands_variables():
+    deps = {d.url: d for d in parse_makefile((FIX / "dhbao.Makefile").read_text())}
+    # BRIDGES = dhba: only its own bridge is built, from the pinned Uberon release
+    own = [u for u in deps if u.endswith("uberon-bridge-to-dhba.owl")]
+    assert own and all("/uberon/v20" in u for u in own)
+    assert not any(u.endswith(("uberon-bridge-to-mba.owl", "uberon-bridge-to-hba.owl")) for u in deps)
+    assert deps[own[0]].kind == "content"
+    assert any(d.kind == "import" and d.name == "mirror-uberon" for d in deps.values())
+
+
+def test_parse_makefile_kinds_in_uberon():
+    deps = {d.url: d for d in parse_makefile((FIX / "uberon.Makefile").read_text())}
+    mbao_base = next(d for u, d in deps.items() if u.endswith("mbao-base.owl"))
+    assert mbao_base.kind == "import"  # mirror-allen-mba
+    bridge = next(d for u, d in deps.items() if u.endswith("new-uberon-bridge-to-mba.owl"))
+    assert bridge.kind == "content" and bridge.name.endswith("uberon-bridge-to-mba.owl")
+    assert next(d for u, d in deps.items() if u.endswith("cl.sssom.tsv")).kind == "import"
+
+
+def L(a, b, pin, kind, path, lands):
+    return {"from": a, "to": b, "pin": pin, "kind": kind, "path": path, "lands": lands}
+
+
+# A small version of the real graph.
+LINKS = [
+    L("tax", "wmbo", "branch", "content", "CCN.rdf", "components/wmb_taxonomy.owl"),
+    L("cl", "wmbo", "purl", "import", "cl.owl", "imports/cl_import.owl"),
+    L("uberon", "wmbo", "purl", "import", "uberon.owl", "imports/uberon_import.owl"),
+    L("mbao", "wmbo", "branch", "import", "mbao-base.owl", "imports/mba_import.owl"),
+    L("wmbo", "cl", "branch", "content", "wmbo-cl-comp.owl", "components/wmbo-cl-comp.owl"),
+    L("wmbo", "pcl", "release", "content", "wmbo-pcl-comp.owl", "components/wmbo-pcl-comp.owl"),
+    L("cl", "pcl", "purl", "import", "cl.owl", "imports/cl_import.owl"),
+    L("cl", "uberon", "purl", "import", "cl.owl", "imports/cl_import.owl"),
+    L("uberon", "cl", "purl", "import", "uberon.owl", "imports/uberon_import.owl"),
+    # bridge round trip: MBAO builds new-uberon-bridge-to-mba, Uberon serves it back
+    L("mbao", "uberon", "branch", "content", "src/ontology/new-bridges/new-uberon-bridge-to-mba.owl", "bridge/uberon-bridge-to-mba.owl"),
+    L("uberon", "mbao", "branch", "content", "src/ontology/bridge/uberon-bridge-to-mba.owl", "sources/uberon-bridge-to-mba.owl"),
+    L("dmbao", "uberon", "branch", "content", "src/ontology/new-bridges/new-uberon-bridge-to-dmba.owl", "bridge/uberon-bridge-to-dmba.owl"),
+    L("uberon", "dmbao", "branch", "content", "src/ontology/bridge/uberon-bridge-to-dmba.owl", "sources/uberon-bridge-to-dmba.owl"),
+    L("uberon", "hbao", "branch", "content", "src/ontology/bridge/uberon-bridge-to-hba.owl", "sources/uberon-bridge-to-hba.owl"),
+    L("uberon", "mbao", "purl", "import", "mouse-view.owl", "imports/uberon_import.owl"),
 ]
-NODES = ["cl", "wmbo", "pcl", "uberon", "mbao", "tax"]
+EDGES = [{"from": a, "to": b, "pin": p} for a, b, p in {(x["from"], x["to"], x["pin"]) for x in LINKS}]
+NODES = ["cl", "wmbo", "pcl", "uberon", "mbao", "dmbao", "hbao", "tax"]
 
 
 def test_release_layers_ignore_branch_edges_and_group_cycles():
@@ -113,24 +145,42 @@ def test_release_layers_ignore_branch_edges_and_group_cycles():
     assert pos["cl"] == pos["uberon"] == 0
     assert pos["tax"] == 0
     assert pos["cl"] < pos["wmbo"] < pos["pcl"]
-    assert pos["mbao"] == 1
+
+
+def _ids(xs, group=None):
+    return {x["id"] for x in xs if group is None or x["group"] == group}
 
 
 def test_plan_direct():
-    p = plan("wmbo", EDGES, full=False)
-    assert {(x["id"], x["pin"]) for x in p["before"]} == {("cl", "purl"), ("mbao", "branch"), ("tax", "branch")}
-    assert {(x["id"], x["pin"]) for x in p["after"]} == {("cl", "branch"), ("pcl", "release")}
+    p = plan("wmbo", LINKS, full=False)
+    assert _ids(p["before"]) == {"cl", "uberon", "mbao", "tax"}
+    assert _ids(p["after"]) == {"cl", "pcl"}
 
 
-def test_plan_full_before_stops_at_branch_edges():
-    before = {x["id"]: x for x in plan("wmbo", EDGES, full=True)["before"]}
-    # CL is a release input, so CL's own input Uberon must be released first too
-    assert before["uberon"]["depth"] == 2 and before["uberon"]["via"] == "cl"
-    # MBAO is a branch input: only its merge is needed, its inputs are not walked
-    assert set(before) == {"cl", "mbao", "tax", "uberon"}
+def test_full_after_follows_content_and_stops_at_imports():
+    after = {x["id"]: x for x in plan("tax", LINKS, full=True)["after"]}
+    assert after["wmbo"]["depth"] == 1
+    assert after["cl"]["depth"] == 2 and after["cl"]["path"] == ["tax", "wmbo", "cl"]
+    assert after["pcl"]["depth"] == 2 and after["pcl"]["group"] == "do"
+    # Uberon imports a slice of CL: listed as a check, not walked further
+    assert after["uberon"]["group"] == "check" and after["uberon"]["depth"] == 3
+    assert not {"mbao", "dmbao", "hbao"} & set(after)
 
 
-def test_plan_full_after_follows_all_edges():
-    after = {x["id"]: x for x in plan("wmbo", EDGES, full=True)["after"]}
-    assert after["uberon"]["via"] == "cl" and after["uberon"]["depth"] == 2
-    assert "wmbo" not in after
+def test_full_after_import_only_repo_goes_nowhere():
+    # CL's users all import it: its full chain is its direct importers
+    assert _ids(plan("cl", LINKS, full=True)["after"]) == _ids(plan("cl", LINKS, full=False)["after"])
+
+
+def test_pass_through_bridge_does_not_leak_to_other_atlases():
+    after = _ids(plan("mbao", LINKS, full=True)["after"])
+    assert "uberon" in after
+    assert not {"dmbao", "hbao"} & after
+    before = _ids(plan("hbao", LINKS, full=True)["before"])
+    assert before == {"uberon"}  # not MBAO/DMBAO through Uberon's bridge round trips
+
+
+def test_full_before_follows_content_only():
+    before = {x["id"]: x for x in plan("pcl", LINKS, full=True)["before"]}
+    assert before["tax"]["depth"] == 2 and before["tax"]["via"] == "wmbo"
+    assert "mbao" not in before  # WMBO only imports MBAO terms

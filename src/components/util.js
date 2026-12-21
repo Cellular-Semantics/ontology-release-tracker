@@ -48,6 +48,10 @@ export function ghLink(url, text) {
 
 /** Why a link counts as stale, in words. */
 export function staleReason(lk, from, to) {
+  if (lk.pin === "pinned") {
+    if (lk.stale == null) return "unknown (pin is not a release tag)";
+    return `${to.label} pins ${from.label} at ${lk.ref}; latest release is ${lk.upstream_version}`;
+  }
   if (lk.stale == null) return "unknown (no release or refresh date to compare)";
   const up = `${from.label} ${lk.pin === "branch" ? "changed the file" : "released"} ${day(lk.upstream_changed)}`;
   const down =

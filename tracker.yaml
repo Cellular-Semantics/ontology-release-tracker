@@ -1,0 +1,56 @@
+# What the release tracker follows. Edit this file to add or drop a repo; the nightly
+# build picks it up. Dependencies between repos are NOT listed here: they are read from
+# each repo's src/ontology/*-odk.yaml and *.Makefile. Use `extra_edges` only for a
+# dependency the parsers cannot see.
+#
+# Per repo:
+#   id      short id used in the site (unique)
+#   repo    owner/name on GitHub
+#   label   display name
+#   kind    ontology | taxonomy
+#   obo     OBO ids that resolve to this repo (purl.obolibrary.org/obo/<id>.owl and
+#           ODK import ids without mirror_from)
+#   note    optional remark shown on the site
+
+groups:
+  - name: obophenotype upstreams
+    repos:
+      - {id: cl, repo: obophenotype/cell-ontology, label: CL, kind: ontology, obo: [cl]}
+      - {id: pcl, repo: obophenotype/provisional_cell_ontology, label: PCL, kind: ontology, obo: [pcl]}
+      - {id: uberon, repo: obophenotype/uberon, label: Uberon, kind: ontology, obo: [uberon]}
+      - {id: bdso, repo: obophenotype/brain_data_standards_ontologies, label: BDSO, kind: ontology, obo: [bdso]}
+
+  - name: Cellular-Semantics
+    repos:
+      - {id: wmbo, repo: Cellular-Semantics/whole_mouse_brain_ontology, label: WMBO, kind: ontology, obo: [wmbo]}
+      - {id: bgo, repo: Cellular-Semantics/hmba_basal_ganglia_ontology, label: BGO, kind: ontology, obo: [bgo]}
+      - {id: whbo, repo: Cellular-Semantics/whole_human_brain_ontology, label: WHBO, kind: ontology, obo: [whbo],
+         note: "README build badge still points to hkir-dev/whole_human_brain_ontology."}
+      - {id: homba-cs, repo: Cellular-Semantics/harmonized_ontology_of_mammalian_brain_anatomy_ontology, label: HOMBA (CS), kind: ontology,
+         note: "Separate repo (not a fork) from brain-bican's HOMBA. Decide which one is canonical."}
+
+  - name: brain-bican
+    repos:
+      - {id: mbao, repo: brain-bican/mouse_brain_atlas_ontology, label: MBAO, kind: ontology, obo: [mba, mbao]}
+      - {id: dhbao, repo: brain-bican/developing_human_brain_atlas_ontology, label: DHBAO, kind: ontology, obo: [dhba, dhbao]}
+      - {id: dmbao, repo: brain-bican/developing_mouse_brain_atlas_ontology, label: DMBAO, kind: ontology, obo: [dmba, dmbao]}
+      - {id: hbao, repo: brain-bican/human_brain_atlas_ontology, label: HBAO, kind: ontology, obo: [hba, hbao]}
+      - {id: homba, repo: brain-bican/harmonized_ontology_of_mammalian_brain_anatomy_ontology, label: HOMBA, kind: ontology, obo: [homba],
+         note: "Separate repo (not a fork) from Cellular-Semantics' HOMBA. Decide which one is canonical."}
+      - {id: wmb-tax, repo: brain-bican/whole_mouse_brain_taxonomy, label: WMB taxonomy, kind: taxonomy}
+      - {id: bg-tax, repo: brain-bican/basal_ganglia_consensus_taxonomy, label: BG taxonomy, kind: taxonomy}
+
+# Orgs scanned for ODK repos that are not tracked above (listed as "untracked" on the
+# overview page; never added automatically).
+discover_orgs: [Cellular-Semantics, brain-bican]
+
+exclude:
+  - brain-bican/bican_application_ontology
+  # ODK repos in the discovery orgs that are not brain ontologies
+  - Cellular-Semantics/cell-ontology-agentic-test-fork
+  - Cellular-Semantics/cl_kg_helper
+  - Cellular-Semantics/ontology_editor_training
+
+# Dependencies the parsers cannot see. pin: purl | release | branch | pinned
+extra_edges: []
+#  - {from: wmb-tax, to: wmbo, pin: branch, path: CCN20230722.rdf, file: null, note: "..."}

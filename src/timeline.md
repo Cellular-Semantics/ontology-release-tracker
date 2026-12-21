@@ -9,7 +9,7 @@ const data = FileAttachment("data/tracker.json").json();
 
 # Release timeline
 
-Every GitHub release of the tracked repos (up to the 60 most recent per repo). Hover a dot for the tag.
+Every GitHub release of the tracked ontologies (up to the 60 most recent per repo). Hover a dot for the tag. Taxonomy versions are on the [Taxonomies](./taxonomies) page.
 
 ```js
 const since = view(Inputs.radio(new Map([["1 year", 1], ["2 years", 2], ["5 years", 5], ["all", 100]]), {label: "Since", value: 2}));
@@ -17,8 +17,9 @@ const since = view(Inputs.radio(new Map([["1 year", 1], ["2 years", 2], ["5 year
 
 ```js
 const cutoff = new Date(Date.now() - since * 365.25 * 86400000);
-const order = data.repos.map((r) => r.label);
-const rel = data.repos.flatMap((r) => (r.releases ?? []).map((x) => ({repo: r.label, group: r.group, tag: x.tag, date: new Date(x.date), url: x.url})))
+const onts = data.repos.filter((r) => r.kind !== "taxonomy");
+const order = onts.map((r) => r.label);
+const rel = onts.flatMap((r) => (r.releases ?? []).map((x) => ({repo: r.label, group: r.group, tag: x.tag, date: new Date(x.date), url: x.url})))
   .filter((x) => x.date >= cutoff);
 display(Plot.plot({
   width,

@@ -5,6 +5,7 @@ export default {
   pages: [
     {name: "Dependencies & release order", path: "/graph"},
     {name: "Release timeline", path: "/timeline"},
+    {name: "Taxonomies", path: "/taxonomies"},
     {name: "Repo details", path: "/repo"}
   ],
   footer: "Built nightly from GitHub. Dependencies are read from each repo's src/ontology/*-odk.yaml and *.Makefile; what is tracked is set in tracker.yaml.",

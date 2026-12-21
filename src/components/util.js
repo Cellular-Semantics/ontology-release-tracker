@@ -4,7 +4,7 @@ export const STATUS = {
   "stale inputs": {color: "#d9480f", bg: "#fff4e6", text: "An input changed after this repo last took it in"},
   "unreleased changes": {color: "#a16207", bg: "#fefce8", text: "Commits on the default branch since the last release"},
   "up to date": {color: "#2b8a3e", bg: "#ebfbee", text: "Released, nothing newer upstream"},
-  "no releases": {color: "#495057", bg: "#f1f3f5", text: "No GitHub releases (taxonomies are used from their branch head)"},
+  "no releases": {color: "#495057", bg: "#f1f3f5", text: "No GitHub releases"},
   "not accessible": {color: "#495057", bg: "#f1f3f5", text: "Private, missing or renamed"}
 };
 
@@ -40,6 +40,12 @@ export function age(iso) {
   return `${(d / 365).toFixed(1)} y ago`;
 }
 
+/** A taxonomy is published by committing its CAS JSON; its "release" is the latest commit to it. */
+export function releaseLabel(r, rel = r.latest_release) {
+  if (!rel) return null;
+  return r.artefact ? `${r.artefact.file} @ ${rel.tag}` : rel.tag;
+}
+
 export const repoLink = (r) => html`<a href=${`./repo?id=${encodeURIComponent(r.id)}`}>${r.label}</a>`;
 
 export function ghLink(url, text) {
@@ -53,7 +59,9 @@ export function staleReason(lk, from, to) {
     return `${to.label} pins ${from.label} at ${lk.ref}; latest release is ${lk.upstream_version}`;
   }
   if (lk.stale == null) return "unknown (no release or refresh date to compare)";
-  const up = `${from.label} ${lk.pin === "branch" ? "changed the file" : "released"} ${day(lk.upstream_changed)}`;
+  const up = lk.dated_by
+    ? `${from.label} updated ${lk.dated_by} ${day(lk.upstream_changed)}`
+    : `${from.label} ${lk.pin === "branch" ? "changed the file" : "released"} ${day(lk.upstream_changed)}`;
   const down =
     lk.refreshed_by === "commit"
       ? `${to.label} last committed ${lk.file?.split("/").pop()} ${day(lk.refreshed)}`

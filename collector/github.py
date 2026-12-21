@@ -100,6 +100,17 @@ class GitHub:
         return {"sha": c["sha"][:8], "date": c["commit"]["committer"]["date"],
                 "message": c["commit"]["message"].splitlines()[0][:120], "url": c["html_url"]}
 
+    def commits(self, full: str, ref: str | None = None, path: str | None = None, n: int = 100) -> list[dict]:
+        """The newest n commits on ref (touching path, if given), newest first."""
+        params = {"per_page": n}
+        if ref:
+            params["sha"] = ref
+        if path:
+            params["path"] = path
+        return [{"sha": c["sha"][:8], "date": c["commit"]["committer"]["date"],
+                 "message": c["commit"]["message"].splitlines()[0][:120], "url": c["html_url"]}
+                for c in self._get(f"/repos/{full}/commits", params) or []]
+
     def ahead_by(self, full: str, base: str, head: str) -> int | None:
         body = self._get(f"/repos/{full}/compare/{quote(base)}...{quote(head)}", {"per_page": 1})
         return body.get("ahead_by") if body else None

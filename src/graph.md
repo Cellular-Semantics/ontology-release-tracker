@@ -51,7 +51,7 @@ function nodeAttrs(r) {
   else if (x?.dir === "before") fill = "#d0ebff";
   else if (x?.dir === "after") fill = "#e5dbff";
   const faded = focus && r.id !== focus && !x;
-  const tag = r.latest_release?.tag ?? (r.kind === "taxonomy" ? "branch head" : "no release");
+  const tag = r.artefact && r.latest_release ? `json ${r.latest_release.tag}` : r.latest_release?.tag ?? "no release";
   const step = r.id === focus ? `step ${maxBefore + 1}` : x ? (x.group === "check" ? "check" : `step ${stepOf(x)}`) : null;
   return [
     `label=${q(`${r.label}\n${tag}${step ? `\n${step}` : ""}`)}`,
@@ -113,6 +113,13 @@ const files = (x) => html`<code style="font-size:11px">${x.files.join(", ")}</co
 function stepText(x, dir) {
   const other = byId.get(x.id).label, v = byId.get(x.via).label;
   const p = x.pin, content = x.kind === "content";
+  const json = (r) => html`<code>${r.artefact.file}</code>`;
+  if (dir === "before" && byId.get(x.id).artefact) {
+    return html`Update <b>${other}</b>'s ${json(byId.get(x.id))} (its export workflow regenerates the JSON and RDF from the curation tables). ${v} takes the file from the branch head, so no release is needed.`;
+  }
+  if (dir === "after" && byId.get(x.via).artefact && x.group !== "check") {
+    return html`<b>${other}</b> is built from ${v}'s ${json(byId.get(x.via))}, after ${v} updates it. Refresh its copy (<code>make</code> in <code>src/dendrograms</code> regenerates the templates), rebuild and release it.`;
+  }
   if (dir === "before") {
     if (p === "pinned") return html`${v} pins a version of ${other}. Bump the pin to take a newer one.`;
     const act = p === "branch" ? html`Merge the change to <b>${other}</b>'s branch` : html`Release <b>${other}</b>`;
@@ -150,9 +157,9 @@ function stepsTable(list, dir) {
 const afterDo = plan.after.filter((x) => x.group === "do");
 const afterCheck = plan.after.filter((x) => x.group === "check");
 display(focus ? html`
-<h2>Before releasing ${byId.get(focus).label}</h2>
+<h2>Before ${byId.get(focus).artefact ? html`updating ${byId.get(focus).label}'s <code>${byId.get(focus).artefact.file}</code>` : `releasing ${byId.get(focus).label}`}</h2>
 ${stepsTable(plan.before, "before")}
-<h2>After releasing ${byId.get(focus).label}</h2>
+<h2>After ${byId.get(focus).artefact ? html`updating ${byId.get(focus).label}'s <code>${byId.get(focus).artefact.file}</code>` : `releasing ${byId.get(focus).label}`}</h2>
 ${stepsTable(afterDo, "after")}
 ${afterCheck.length ? html`<h3>Check: only if they use the changed terms</h3>
 <p class="muted">These repos import terms from a repo that takes in ${byId.get(focus).label}'s change. An import is a slice: they need a refresh only if the terms they use changed. The chain stops here.</p>
@@ -172,9 +179,9 @@ display(html`<ol start="1">${data.layers.map((layer) => html`<li>${layer.map((id
 ```
 
 ```js
-display(data.cycles.length ? html`<div class="warning" label="Release cycles">
+if (data.cycles.length) display(html`<div class="warning" label="Release cycles">
 ${data.cycles.map((c) => html`<p><b>${c.map((id) => byId.get(id).label).join(" ⇄ ")}</b>: each imports the other's release, so they share a step. A release of one leaves the other's import stale until its next release.</p>`)}
-</div>` : "");
+</div>`);
 ```
 
 ## Stale links

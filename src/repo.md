@@ -3,7 +3,7 @@ title: Repo details
 ---
 
 ```js
-import {badge, pinBadge, age, day, repoLink, ghLink, staleReason} from "./components/util.js";
+import {releaseLabel, badge, pinBadge, age, day, repoLink, ghLink, staleReason} from "./components/util.js";
 const data = FileAttachment("data/tracker.json").json();
 ```
 
@@ -34,12 +34,12 @@ ${r.note ? html`<div class="warning">${r.note}</div>` : ""}
 
 ```js
 display(html`<div class="grid grid-cols-4">
-  <div class="card"><h2>Latest release</h2><span class="big">${r.latest_release ? ghLink(r.latest_release.url, r.latest_release.tag) : "none"}</span>
+  <div class="card"><h2>${r.artefact ? "Latest version" : "Latest release"}</h2><span class="big">${r.latest_release ? ghLink(r.latest_release.url, releaseLabel(r)) : "none"}</span>
     <div class="muted">${r.latest_release ? `${day(r.latest_release.date)} (${age(r.latest_release.date)})${r.latest_release.prerelease ? ", pre-release" : ""}` : ""}</div></div>
-  <div class="card"><h2>Commits since</h2><span class="big">${r.ahead_by ?? "–"}</span>
+  <div class="card"><h2>Commits since</h2><span class="big">${r.ahead_by ?? "–"}</span>${r.artefact ? html`<div class="muted">not counted: later commits only regenerate the RDF or docs</div>` : ""}
     <div class="muted">on ${r.default_branch ?? ""}${r.head ? html`, last ${ghLink(r.head.url, day(r.head.date))}` : ""}</div></div>
-  <div class="card"><h2>Typical gap between releases</h2><span class="big">${r.cadence_days != null ? `${r.cadence_days} d` : "–"}</span>
-    <div class="muted">${r.release_count ?? 0} releases in total</div></div>
+  <div class="card"><h2>Typical gap between ${r.artefact ? "versions" : "releases"}</h2><span class="big">${r.cadence_days != null ? `${r.cadence_days} d` : "–"}</span>
+    <div class="muted">${r.release_count ?? 0} ${r.artefact ? "versions" : "releases"} in total</div></div>
   <div class="card"><h2>CI on ${r.default_branch ?? ""}</h2><span class="big">${r.ci ? ghLink(r.ci.url, r.ci.conclusion) : "–"}</span>
     <div class="muted">${r.ci ? `${r.ci.name}, ${day(r.ci.date)}` : "no completed runs"}</div></div>
 </div>`);
@@ -54,7 +54,7 @@ function linkRows(edges, side) {
     pin: e.pin,
     kind: l.kind,
     path: l.path,
-    file: l.file,
+    file: (l.file ?? l.lands)?.replace("src/ontology/", "") ?? "(build time)",
     upstream: [l.upstream_version, day(l.upstream_changed)].filter(Boolean).join(" · "),
     refreshed: l.refreshed ? `${day(l.refreshed)} · ${l.refreshed_by}` : "",
     stale: l.stale,
@@ -73,7 +73,7 @@ function linkTable(rows) {
       pin: pinBadge,
       path: (p, i) => ghLink(rows[i].url, html`<code style="font-size:11px">${p ?? "?"}</code>`),
       kind: (k) => (k === "content" ? "content" : "terms"),
-      file: (f, i) => html`<code style="font-size:11px">${(f ?? rows[i].lands)?.replace("src/ontology/", "") ?? "(build time)"}</code>`,
+      file: (f) => html`<code style="font-size:11px">${f}</code>`,
       stale: (s, i) => html`<span title=${rows[i].why}>${s == null ? "?" : s ? "🔴 yes" : "no"}</span>`
     },
     layout: "auto",
@@ -93,23 +93,27 @@ display(linkTable(linkRows(data.edges.filter((e) => e.from === id), "out")));
 ```
 
 ```js
-display(r.external?.length ? html`<h2>Other GitHub sources</h2>
+if (r.external?.length) display(html`<h2>Other GitHub sources</h2>
 <p class="muted">Files this repo pulls from GitHub repos that are not tracked here.</p>
-<ul>${r.external.map((x) => html`<li>${ghLink(`https://github.com/${x.repo}`, x.repo)} <span class="muted">(${x.pins.join(", ")})</span></li>`)}</ul>` : "");
+<ul>${r.external.map((x) => html`<li>${ghLink(`https://github.com/${x.repo}`, x.repo)} <span class="muted">(${x.pins.join(", ")})</span></li>`)}</ul>`);
 ```
 
 ```js
-display(r.ignored_urls?.length ? html`<details><summary class="muted">Ignored Makefile URLs (${r.ignored_urls.length})</summary>
+if (r.ignored_urls?.length) display(html`<details><summary class="muted">Ignored Makefile URLs (${r.ignored_urls.length})</summary>
 <p class="muted" style="font-size:12px">On non-comment lines, but in rules or variables nothing else in the Makefile uses (e.g. download rules for other atlases' bridges), so they are not counted as dependencies.</p>
-<ul style="font-size:12px">${r.ignored_urls.map((x) => html`<li><code>${x.url}</code></li>`)}</ul></details>` : "");
+<ul style="font-size:12px">${r.ignored_urls.map((x) => html`<li><code>${x.url}</code></li>`)}</ul></details>`);
 ```
 
-## Releases
+## ${r.artefact ? "Versions" : "Releases"}
+
+```js
+if (r.artefact) display(html`<p class="muted">A taxonomy is published by committing its CAS JSON, ${ghLink(r.artefact.url, html`<code>${r.artefact.file}</code>`)} (PURL ${ghLink(r.artefact.purl, r.artefact.purl)}). Each commit to it is a version. The RDF next to it is generated from the JSON.</p>`);
+```
 
 ```js
 display(Inputs.table(r.releases ?? [], {
-  columns: ["tag", "date", "name", "prerelease"],
-  header: {tag: "Tag", date: "Published", name: "Title", prerelease: "Pre-release"},
+  columns: r.artefact ? ["tag", "date", "name"] : ["tag", "date", "name", "prerelease"],
+  header: {tag: r.artefact ? "Commit" : "Tag", date: "Published", name: r.artefact ? "Message" : "Title", prerelease: "Pre-release"},
   format: {tag: (t, i) => ghLink(r.releases[i].url, t), date: day, prerelease: (x) => (x ? "yes" : "")},
   layout: "auto",
   rows: 12,

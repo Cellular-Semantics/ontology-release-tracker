@@ -29,7 +29,7 @@ export default {
   style: "style.css",
   head: themeScript,
   header: `<div class="hdr">
-  <a class="brand" href="./">BICAN ontology releases</a>
+  <a class="brand" href="./">Ontology releases</a>
   <nav aria-label="Pages">
     <a href="./" data-page="index">Overview</a>
     <a href="./graph" data-page="graph">Release plan</a>

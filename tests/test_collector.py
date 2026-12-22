@@ -60,7 +60,8 @@ def test_parse_odk_cl():
     by = {(d.via, d.name): d for d in deps}
     assert by[("import", "uberon")].url == "http://purl.obolibrary.org/obo/uberon.owl"
     assert by[("import", "mbao")].url.endswith("mouse_brain_atlas_ontology/main/mbao-base.owl")
-    assert by[("import", "mbao")].file == "src/ontology/imports/mbao_import.owl"
+    # CL merges its imports, so they all land in merged_import.owl
+    assert by[("import", "mbao")].file == "src/ontology/imports/merged_import.owl"
     comp = by[("component", "wmbo-cl-comp.owl")]
     assert comp.url.endswith("whole_mouse_brain_ontology/main/wmbo-cl-comp.owl")
     assert comp.file == "src/ontology/components/wmbo-cl-comp.owl"
@@ -71,6 +72,12 @@ def test_parse_odk_cl():
 def test_parse_odk_wmbo_imports_cl_by_purl():
     deps = parse_odk((FIX / "wmbo-odk.yaml").read_text())
     assert any(d.name == "cl" and d.url == "http://purl.obolibrary.org/obo/cl.owl" for d in deps)
+
+
+def test_parse_odk_without_merging_keeps_per_import_files():
+    text = (FIX / "cl-odk.yaml").read_text().replace("use_base_merging: TRUE", "use_base_merging: FALSE")
+    by = {(d.via, d.name): d for d in parse_odk(text)}
+    assert by[("import", "mbao")].file == "src/ontology/imports/mbao_import.owl"
 
 
 def test_parse_makefile_pcl():

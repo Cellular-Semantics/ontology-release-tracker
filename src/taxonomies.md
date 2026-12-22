@@ -1,11 +1,11 @@
 ---
 title: Taxonomies
-toc: false
 ---
 
 ```js
-import {age, day, repoLink, ghLink, staleReason} from "./components/util.js";
+import {age, day, repoLink, ghLink, ciChip, pinChip, staleReason, table, observeTheme, tokens} from "./components/ui.js";
 const data = FileAttachment("data/tracker.json").json();
+const theme = Generators.observe(observeTheme);
 ```
 
 ```js
@@ -15,86 +15,83 @@ const taxa = data.repos.filter((r) => r.kind === "taxonomy");
 
 # Taxonomies
 
-The cell-type taxonomies the brain ontologies are built from. A taxonomy has no GitHub releases. Its managed artefact is the **CAS JSON** in the repo root, which the export workflow regenerates from the curation tables and publishes under a PURL. The `.rdf` next to it is generated from the JSON. So a taxonomy's versions are the commits to its JSON, and anything an ontology takes from it, JSON or RDF, is dated by the JSON.
+<p class="lede">The cell-type taxonomies the brain ontologies are built from. A taxonomy has no GitHub releases: its managed artefact is the <b>CAS JSON</b> in the repo root, which the export workflow regenerates from the curation tables and publishes under a PURL. The <code>.rdf</code> next to it is generated from the JSON. So a taxonomy's versions are the commits to its JSON, and anything an ontology takes from it, JSON or RDF, is dated by the JSON.</p>
 
 ```js
-const taxRows = taxa.map((r) => ({r, label: r.label, artefact: r.artefact, latest_release: r.latest_release,
-  release_count: r.release_count, cadence_days: r.cadence_days, ci: r.ci, purl: r.artefact?.purl}));
-display(Inputs.table(taxRows, {
-  columns: ["label", "artefact", "latest_release", "release_count", "cadence_days", "ci", "purl"],
-  header: {label: "Taxonomy", artefact: "Artefact", latest_release: "Latest version", release_count: "Versions",
-           cadence_days: "Typical gap", ci: "Export / CI", purl: "PURL"},
-  format: {
-    label: (_, i) => repoLink(taxRows[i].r),
-    artefact: (a) => (a ? ghLink(a.url, html`<code>${a.file}</code>`) : html`<span class="muted">no JSON in root</span>`),
-    latest_release: (v) => (v ? html`${ghLink(v.url, v.tag)} <span class="muted">${day(v.date)} (${age(v.date)})</span>` : ""),
-    cadence_days: (n) => (n == null ? "" : `${n} d`),
-    ci: (c) => (c ? ghLink(c.url, c.conclusion === "success" ? "✅" : c.conclusion === "failure" ? "❌" : c.conclusion) : ""),
-    purl: (u) => (u ? ghLink(u, "JSON PURL") : "")
-  },
-  layout: "auto",
-  select: false
-}));
+const none = html`<span class="faint">–</span>`;
+display(html`<div class="card flush">${table(taxa, [
+  {label: "Taxonomy", render: (r) => html`<b>${repoLink(r)}</b><span class="sub clip" title=${r.repo}>${r.repo}</span>`},
+  {label: "Artefact", render: (r) => r.artefact
+    ? html`${ghLink(r.artefact.url, html`<code class="path">${r.artefact.file}</code>`)}<span class="sub">${ghLink(r.artefact.purl, "PURL ↗")}</span>`
+    : html`<span class="faint">no JSON in the root</span>`},
+  {label: "Latest version", render: (r) => r.latest_release
+    ? html`<b>${ghLink(r.latest_release.url, r.latest_release.tag)}</b><span class="sub">${day(r.latest_release.date)}, ${age(r.latest_release.date)}</span>`
+    : none},
+  {label: "Versions", num: true, render: (r) => r.release_count ?? 0},
+  {label: "Typical gap", num: true, render: (r) => (r.cadence_days != null ? html`<span class="nowrap">${r.cadence_days} d</span>` : none)},
+  {label: "Export", render: (r) => ciChip(r.ci)}
+], {empty: "No taxonomies are tracked."})}</div>`);
 ```
 
 ## Used by
 
-Every file an ontology takes from a taxonomy. *Current* means the ontology took it in after the taxonomy's latest JSON version: for the JSON, the last commit to its copy in `src/dendrograms` (the templates are generated from it); for the RDF, which its Makefile fetches at build time, its last release.
+<p class="muted small">Every file an ontology takes from a taxonomy. <b>Current</b> means the ontology took it in after the taxonomy's latest JSON version: for the JSON, at the last commit to its copy in <code>src/dendrograms</code> (the templates are generated from it); for the RDF, which its Makefile fetches at build time, at its last release.</p>
 
 ```js
 const usedBy = data.edges.filter((e) => byId.get(e.from)?.kind === "taxonomy").flatMap((e) => e.links.map((l) => ({
-  taxonomy: byId.get(e.from), ontology: byId.get(e.to), l,
-  file: l.path, lands: (l.file ?? l.lands ?? "").replace("src/ontology/", ""),
-  taken: l.refreshed ? `${day(l.refreshed)} (${l.refreshed_by === "commit" ? "commit to the copy" : "release"})` : "",
-  state: l.stale, why: staleReason(l, byId.get(e.from), byId.get(e.to))
-})));
-display(usedBy.length ? Inputs.table(usedBy, {
-  columns: ["taxonomy", "ontology", "file", "lands", "taken", "state"],
-  header: {taxonomy: "Taxonomy", ontology: "Ontology", file: "File", lands: "Lands in", taken: "Taken in", state: "State"},
-  format: {
-    taxonomy: repoLink,
-    ontology: repoLink,
-    file: (f, i) => ghLink(usedBy[i].l.url, html`<code style="font-size:11px">${f}</code>`),
-    lands: (f) => html`<code style="font-size:11px">${f}</code>`,
-    state: (st, i) => html`<span title=${usedBy[i].why}>${st == null ? "?" : st ? "🔴 stale" : "✓ current"}</span>`
-  },
-  layout: "auto",
-  select: false
-}) : html`<p class="muted">No tracked ontology uses a taxonomy.</p>`);
+  tax: byId.get(e.from), ont: byId.get(e.to), l, why: staleReason(l, byId.get(e.from), byId.get(e.to))
+}))).sort((a, b) => a.ont.label.localeCompare(b.ont.label) || (a.l.path ?? "").localeCompare(b.l.path ?? ""));
+const code = (s) => html`<code class="path">${s}</code>`;
+function state(x) {
+  const s = x.l.stale;
+  const [c, icon, text] = s == null ? ["--neutral", "?", "unknown"] : s ? ["--serious", "▲", "stale"] : ["--good", "✓", "current"];
+  return html`<span class="chip" style=${`--c: var(${c})`}><span class="ico" aria-hidden="true">${icon}</span>${text}</span><span class="sub why">${x.why}</span>`;
+}
+display(html`<div class="card flush">${table(usedBy, [
+  {label: "Ontology", render: (x) => html`<b>${repoLink(x.ont)}</b>`},
+  {label: "From", render: (x) => repoLink(x.tax)},
+  {label: "File", render: (x) => html`${ghLink(x.l.url, code(x.l.path))}<span class="sub">${pinChip(x.l.pin, x.l.kind)}</span>`},
+  {label: "Lands in", render: (x) => code((x.l.file ?? x.l.lands ?? "").replace("src/ontology/", ""))},
+  {label: "State", render: state}
+], {empty: "No tracked ontology uses a taxonomy."})}</div>`);
 ```
 
-<p class="muted" style="font-size:13px">Hover "State" for the comparison. To take a new version, run <code>make</code> in the ontology's <code>src/dendrograms</code> (it downloads the JSON and regenerates the templates), commit, then rebuild and release the ontology.</p>
+<div class="callout">To take a new version: run <code>make</code> in the ontology's <code>src/dendrograms</code> (it downloads the JSON and regenerates the templates), commit, then rebuild and release the ontology. The RDF component is refreshed by that build.</div>
 
 ## Versions
 
-Each dot is a commit to the taxonomy's CAS JSON. Hover for the commit message; click to open it.
+<p class="muted small">Each dot is a commit to the taxonomy's CAS JSON. Hover for the commit message; click to open it.</p>
 
 ```js
+theme; // redraw on theme change
+const T = tokens();
 const vs = taxa.flatMap((r) => (r.releases ?? []).map((x) => ({taxonomy: r.label, tag: x.tag, name: x.name, date: new Date(x.date), url: x.url})));
-display(Plot.plot({
-  width,
-  height: 50 + 34 * taxa.length,
-  marginLeft: 110,
+display(html`<div class="card">${Plot.plot({
+  width: Math.min(width, 1200),
+  height: 60 + 40 * taxa.length,
+  marginLeft: 118,
+  marginTop: 8,
+  style: {fontFamily: "var(--font-ui)", fontSize: "12.5px", color: T["ink-2"], background: "transparent"},
   x: {label: null, grid: true},
   y: {label: null, domain: taxa.map((r) => r.label)},
   marks: [
-    Plot.ruleY(taxa.map((r) => r.label), {stroke: "#e9ecef"}),
-    Plot.dot(vs, {x: "date", y: "taxonomy", fill: "#2f9e44", r: 4.5, tip: true,
-      title: (d) => `${d.taxonomy} ${d.tag}\n${d.date.toISOString().slice(0, 10)}\n${d.name}`, href: "url", target: "_blank"}),
-    Plot.ruleX([new Date()], {stroke: "#adb5bd", strokeDasharray: "3,3"})
+    Plot.gridX({stroke: T.hairline, strokeOpacity: 1}),
+    Plot.ruleY(taxa.map((r) => r.label), {stroke: T.hairline}),
+    Plot.dot(vs, {x: "date", y: "taxonomy", fill: T["series-1"], stroke: T.surface, strokeWidth: 1.5, r: 5.5,
+      channels: {Commit: "tag", Message: "name"}, tip: {format: {x: (d) => d.toISOString().slice(0, 10), y: true, Commit: true, Message: true}},
+      href: "url", target: "_blank"}),
+    Plot.ruleX([new Date()], {stroke: T["ink-3"], strokeDasharray: "3,3"})
   ]
-}));
+})}</div>`);
 ```
 
 ```js
 for (const r of taxa) {
-  display(html`<details><summary>${r.label}: ${r.release_count ?? 0} versions of <code>${r.artefact?.file ?? "?"}</code></summary>${Inputs.table(r.releases ?? [], {
-    columns: ["tag", "date", "name"],
-    header: {tag: "Commit", date: "Date", name: "Message"},
-    format: {tag: (t, i) => ghLink(r.releases[i].url, t), date: day},
-    layout: "auto",
-    rows: 12,
-    select: false
-  })}</details>`);
+  display(html`<details class="howto"><summary>${r.label}: ${r.release_count ?? 0} versions of <code>${r.artefact?.file ?? "?"}</code></summary><div>
+  <div class="card flush">${table((r.releases ?? []).slice(0, 30), [
+    {label: "Commit", render: (x) => html`<b>${ghLink(x.url, x.tag)}</b>`},
+    {label: "Date", render: (x) => html`<span class="nowrap">${day(x.date)}</span><span class="sub">${age(x.date)}</span>`},
+    {label: "Message", render: (x) => x.name}
+  ])}</div></div></details>`);
 }
 ```

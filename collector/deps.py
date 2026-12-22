@@ -32,12 +32,17 @@ class RawDep:
 def parse_odk(text: str) -> list[RawDep]:
     d = yaml.safe_load(text) or {}
     out: list[RawDep] = []
-    for p in ((d.get("import_group") or {}).get("products") or []):
+    group = d.get("import_group") or {}
+    # With base merging, ODK merges every import into one file; any per-import
+    # *_import.owl still in the repo is a leftover and says nothing about freshness.
+    merged = str(group.get("use_base_merging", "")).lower() in ("true", "yes", "1")
+    for p in group.get("products") or []:
         iid = p.get("id")
         if not iid:
             continue
         url = p.get("mirror_from") or PURL.format(id=iid)
-        out.append(RawDep(url, "import", iid, f"src/ontology/imports/{iid}_import.owl", "import"))
+        lands = "merged_import.owl" if merged else f"{iid}_import.owl"
+        out.append(RawDep(url, "import", iid, f"src/ontology/imports/{lands}", "import"))
     for p in ((d.get("components") or {}).get("products") or []):
         fn = p.get("filename")
         srcs = p.get("sources") or ([p["source"]] if p.get("source") else [])
